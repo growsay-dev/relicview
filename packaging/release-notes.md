@@ -1,6 +1,6 @@
 <!--
-Template for a GitHub release description. Copy it into the release, replace
-VERSION, and fill in "What's new".
+Template for the GitHub release description. The release workflow fills in VERSION and
+drops this comment; fill in "What's new" when reviewing the draft release.
 -->
 
 ## What's new
@@ -13,7 +13,7 @@ VERSION, and fill in "What's new".
 |---|---|
 | `RelicView-VERSION-setup.exe` | Windows installer: the app, the `relicview-cli` command-line tool, and an optional PATH entry. Installs for your user only, no admin rights needed. |
 | `RelicView-VERSION-windows-x86_64.zip` | Portable Windows version: unzip and run `relicview.exe` (or `relicview-cli.exe` in a terminal). |
-| `RelicView-VERSION-linux-x86_64.tar.gz` | Linux (x86_64, glibc 2.28 or newer): extract and run `./install.sh`, or run `./relicview` directly. |
+| `RelicView-VERSION-linux-x86_64.tar.gz` | Linux (x86_64, glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later): extract and run `./install.sh`, or run `./relicview` directly. |
 | `SHA256SUMS` | Checksums for the files above. |
 
 ## Security

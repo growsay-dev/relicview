@@ -172,6 +172,22 @@ keeps your preferences and data. `/S` installs silently.
 Windows builds can be tested on Linux with Wine:
 `wine target/x86_64-pc-windows-gnu/release/relicview-cli.exe warframe volt`.
 
+### Releasing
+
+Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)),
+free for public repositories:
+
+1. Set the version in `Cargo.toml` (`[workspace.package]`) and commit.
+2. `git tag v<version> && git push origin v<version>`
+3. The workflow runs the tests, builds the Linux tarball (in an Ubuntu 22.04 container, so
+   it runs on glibc 2.35 and newer) and the Windows installer and zip, writes
+   `SHA256SUMS`, and creates a **draft** release with the notes from
+   [`packaging/release-notes.md`](packaging/release-notes.md).
+4. Review the draft on GitHub, fill in "What's new", and publish it.
+
+Running the workflow by hand (Actions → Release → Run workflow) builds the files without
+creating a release; they appear under the run's Artifacts.
+
 ### Debug screenshots
 
 Debug builds can capture their own window, and only that window, for checking layout:
