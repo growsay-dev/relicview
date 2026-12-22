@@ -8,6 +8,7 @@ pub mod db;
 pub mod logging;
 pub mod models;
 pub mod plan;
+pub mod rarity;
 pub mod resurgence;
 pub mod rotations;
 pub mod service;

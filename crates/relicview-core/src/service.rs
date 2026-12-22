@@ -16,6 +16,15 @@ const RESURGENCE_KEY: &str = "resurgence";
 /// Cache key used by earlier versions (raw trader JSON); removed on open.
 const OLD_RESURGENCE_KEY: &str = "resurgence_raw";
 
+/// Version of how downloaded drop data is turned into the local tables. Bump it when the
+/// import changes (e.g. a fix to the data), so existing databases import the data again
+/// even though the download itself hasn't changed.
+///
+/// - 1: the first versions.
+/// - 2: relic rarities are worked out from the chances (see [`crate::rarity`]).
+const IMPORT_VERSION: &str = "2";
+const IMPORT_VERSION_KEY: &str = "import_version";
+
 /// Cheap to clone: every field is a handle to a shared pool.
 #[derive(Clone)]
 pub struct RelicService {
@@ -97,13 +106,17 @@ impl RelicService {
     /// (or always, with `force`).
     pub async fn refresh_drop_data(&self, force: bool) -> Result<RefreshOutcome> {
         let remote = self.drops.info().await?;
-        if !force && self.db.data_info().await?.as_ref() == Some(&remote) {
+        let same_download = self.db.data_info().await?.as_ref() == Some(&remote);
+        let same_import =
+            self.db.meta(IMPORT_VERSION_KEY).await?.as_deref() == Some(IMPORT_VERSION);
+        if !force && same_download && same_import {
             return Ok(RefreshOutcome::UpToDate(remote));
         }
         tracing::info!("downloading drop data {}", remote.hash);
         let mut data = self.drops.all().await?;
         data.info = Some(remote.clone());
         self.db.replace_drop_data(&data).await?;
+        self.db.set_meta(IMPORT_VERSION_KEY, IMPORT_VERSION).await?;
         tracing::info!(
             "imported {} missions and {} relic tables",
             data.missions.len(),

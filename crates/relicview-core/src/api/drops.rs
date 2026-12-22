@@ -107,7 +107,7 @@ pub fn parse_all(json: &[u8]) -> Result<DropData> {
         }
     }
 
-    let relics = raw
+    let mut relics: Vec<RelicTable> = raw
         .relics
         .into_iter()
         // A few entries (e.g. one Requiem table) have no relic name; skip them.
@@ -129,11 +129,39 @@ pub fn parse_all(json: &[u8]) -> Result<DropData> {
         })
         .collect();
 
+    fix_relic_rarities(&mut relics);
+
     Ok(DropData {
         info: None,
         missions,
         relics,
     })
+}
+
+/// Replace the data's unreliable relic rarity labels with ones worked out from each
+/// relic's Intact chances (see [`crate::rarity`]). An item gets the same rarity at every
+/// refinement.
+fn fix_relic_rarities(tables: &mut [RelicTable]) {
+    // Rarity of each item, per relic: (relic full name, item) -> rarity.
+    let mut rarities: HashMap<(String, String), &'static str> = HashMap::new();
+    for intact in tables.iter().filter(|t| t.refinement == "Intact") {
+        let chances = intact.rewards.iter().map(|r| (r.item.as_str(), r.chance));
+        let Some(by_item) = crate::rarity::rarities_from_intact_chances(chances) else {
+            continue; // not a standard relic: keep the data's labels
+        };
+        for (item, rarity) in by_item {
+            rarities.insert((intact.full_name(), item.to_owned()), rarity);
+        }
+    }
+
+    for table in tables.iter_mut() {
+        let relic = table.full_name();
+        for reward in &mut table.rewards {
+            if let Some(rarity) = rarities.get(&(relic.clone(), reward.item.clone())) {
+                reward.rarity = (*rarity).to_owned();
+            }
+        }
+    }
 }
 
 /// Combine one reward table's rows per item.
@@ -227,5 +255,38 @@ mod tests {
 
         assert_eq!(data.relics.len(), 1, "nameless relic skipped");
         assert_eq!(data.relics[0].full_name(), "Axi A6 Relic");
+    }
+
+    #[test]
+    fn relic_rarities_come_from_the_intact_chances_not_the_labels() {
+        // Neo A17 as the data has it: Commons labelled "Uncommon", and at Radiant the
+        // Rare labelled "Uncommon" too.
+        let json = r#"{"missionRewards": {}, "relics": [
+          {"tier": "Neo", "relicName": "A17", "state": "Intact", "rewards": [
+            {"itemName": "Afentis Prime Blueprint", "rarity": "Rare", "chance": 2},
+            {"itemName": "Alternox Prime Barrel", "rarity": "Uncommon", "chance": 11},
+            {"itemName": "2X Forma Blueprint", "rarity": "Uncommon", "chance": 11},
+            {"itemName": "Kullervo Prime Blueprint", "rarity": "Uncommon", "chance": 25.33},
+            {"itemName": "Sarofang Prime Handle", "rarity": "Uncommon", "chance": 25.33},
+            {"itemName": "Daikyu Prime String", "rarity": "Uncommon", "chance": 25.33}]},
+          {"tier": "Neo", "relicName": "A17", "state": "Radiant", "rewards": [
+            {"itemName": "Afentis Prime Blueprint", "rarity": "Uncommon", "chance": 10},
+            {"itemName": "Kullervo Prime Blueprint", "rarity": "Uncommon", "chance": 16.67}]}
+        ]}"#;
+        let data = parse_all(json.as_bytes()).unwrap();
+        let rarity = |refinement: &str, item: &str| {
+            let table = data
+                .relics
+                .iter()
+                .find(|t| t.refinement == refinement)
+                .unwrap();
+            let reward = table.rewards.iter().find(|r| r.item == item).unwrap();
+            reward.rarity.clone()
+        };
+        assert_eq!(rarity("Intact", "Kullervo Prime Blueprint"), "Common");
+        assert_eq!(rarity("Intact", "2X Forma Blueprint"), "Uncommon");
+        assert_eq!(rarity("Intact", "Afentis Prime Blueprint"), "Rare");
+        assert_eq!(rarity("Radiant", "Kullervo Prime Blueprint"), "Common");
+        assert_eq!(rarity("Radiant", "Afentis Prime Blueprint"), "Rare");
     }
 }

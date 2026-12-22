@@ -88,10 +88,30 @@ impl Database {
     /// Cached rows whose place or item contains `query` (case-insensitive).
     pub async fn search_drops(&self, query: &str) -> Result<Vec<DropEntry>> {
         let pattern = format!("%{query}%");
+        // The search API has the same unreliable relic rarity labels as the drop data
+        // (see `crate::rarity`), so relic rows take their rarity from the relic tables,
+        // which were fixed on import. A relic place is "Axi A6 Relic" or
+        // "Axi A6 Relic (Radiant)"; `relic_name` strips the refinement to match
+        // `relics.full_name`.
         let rows = sqlx::query_as::<_, DropEntry>(
-            "SELECT place, item, rarity, chance FROM drops
-             WHERE place LIKE ?1 OR item LIKE ?1
-             ORDER BY place, chance DESC",
+            "WITH found AS (
+                 SELECT place, item, rarity, chance,
+                        CASE WHEN instr(place, ' (') > 0
+                             THEN substr(place, 1, instr(place, ' (') - 1)
+                             ELSE place END AS relic_name
+                 FROM drops
+                 WHERE place LIKE ?1 OR item LIKE ?1
+             )
+             SELECT found.place, found.item,
+                    COALESCE(fixed.rarity, found.rarity) AS rarity,
+                    found.chance
+             FROM found
+             LEFT JOIN relics ON relics.full_name = found.relic_name
+             LEFT JOIN relic_rewards AS fixed
+                    ON fixed.relic_id = relics.id
+                   AND fixed.item = found.item
+                   AND fixed.refinement = 'Intact'
+             ORDER BY found.place, found.chance DESC",
         )
         .bind(pattern)
         .fetch_all(&self.pool)
