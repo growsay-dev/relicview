@@ -423,8 +423,9 @@ fn relic_row(ui: &mut egui::Ui, r: &RelicOption, resurgence: Option<&Resurgence>
                     format::percent(m.relic_chance)
                 ))
                 .on_hover_text(format!(
-                    "{} chance per reward that it's this relic",
-                    format::percent(m.relic_chance)
+                    "{} chance per reward that it's this relic\n\n{}",
+                    format::percent(m.relic_chance),
+                    format::mission_hint(m)
                 ));
             }
             None => {

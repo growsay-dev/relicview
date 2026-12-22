@@ -11,6 +11,7 @@ pub enum Icon {
     Warframe,
     Relic,
     Search,
+    Wiki,
     Settings,
 }
 
@@ -56,6 +57,18 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Search => {
             painter.circle_stroke(p(-0.15, -0.15), 0.52 * r, stroke(0.16));
             painter.line_segment([p(0.24, 0.24), p(0.85, 0.85)], stroke(0.22));
+        }
+        Icon::Wiki => {
+            // An open book: two pages meeting at the spine, with a few text lines.
+            let left = vec![p(0.0, -0.55), p(-0.9, -0.75), p(-0.9, 0.6), p(0.0, 0.8)];
+            let right = vec![p(0.0, -0.55), p(0.9, -0.75), p(0.9, 0.6), p(0.0, 0.8)];
+            painter.add(Shape::closed_line(left, stroke(0.12)));
+            painter.add(Shape::closed_line(right, stroke(0.12)));
+            for (i, y) in [-0.3, 0.0, 0.3].into_iter().enumerate() {
+                let w = if i == 2 { 0.4 } else { 0.6 };
+                painter.line_segment([p(-0.75, y), p(-0.75 + w, y + 0.03)], stroke(0.08));
+                painter.line_segment([p(0.15, y + 0.03), p(0.15 + w, y)], stroke(0.08));
+            }
         }
         Icon::Settings => {
             // Gear: a ring with eight teeth; the hole is left unpainted.

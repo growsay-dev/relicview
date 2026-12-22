@@ -13,6 +13,7 @@ mod settings;
 mod tasks;
 mod theme;
 mod warframes;
+mod wiki;
 
 use std::sync::mpsc::{Receiver, channel};
 
@@ -59,6 +60,7 @@ pub struct RelicViewApp {
     screenshot: Option<screenshot::ScreenshotJob>,
     resurgence: Option<Resurgence>,
     settings: settings::SettingsPage,
+    wiki: wiki::WikiPage,
     /// When Resurgence was last requested (re-checked after the rotation ends).
     resurgence_requested: Option<std::time::Instant>,
 }
@@ -81,6 +83,7 @@ impl RelicViewApp {
         let page = match screenshot.as_ref().and_then(|s| s.page.as_deref()) {
             Some("settings") => Page::Settings,
             Some("search") => Page::Search,
+            Some("wiki") => Page::Wiki,
             Some("relics") => Page::Relics,
             Some(_) => Page::Warframes,
             None if launch.relic.is_some() && launch.warframe.is_none() => Page::Relics,
@@ -106,6 +109,7 @@ impl RelicViewApp {
             search: Default::default(),
             resurgence: None,
             settings: Default::default(),
+            wiki: Default::default(),
             resurgence_requested: Some(std::time::Instant::now()),
         }
     }
@@ -346,6 +350,7 @@ impl eframe::App for RelicViewApp {
             Page::Search => {
                 egui::CentralPanel::default().show(ui, |ui| self.search.show(ui, &self.tasks));
             }
+            Page::Wiki => self.wiki.show(ui, &self.prefs.mission_types),
             Page::Settings => {
                 let action = egui::CentralPanel::default()
                     .show(ui, |ui| {

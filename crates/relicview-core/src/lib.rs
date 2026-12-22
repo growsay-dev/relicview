@@ -9,6 +9,7 @@ pub mod logging;
 pub mod models;
 pub mod plan;
 pub mod resurgence;
+pub mod rotations;
 pub mod service;
 
 #[cfg(feature = "clap")]

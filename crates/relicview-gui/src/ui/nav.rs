@@ -9,17 +9,25 @@ pub enum Page {
     Warframes,
     Relics,
     Search,
+    Wiki,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [Page::Warframes, Page::Relics, Page::Search, Page::Settings];
+    pub const ALL: [Page; 5] = [
+        Page::Warframes,
+        Page::Relics,
+        Page::Search,
+        Page::Wiki,
+        Page::Settings,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Page::Warframes => "Warframes",
             Page::Relics => "Relics",
             Page::Search => "Search",
+            Page::Wiki => "Wiki",
             Page::Settings => "Settings",
         }
     }
@@ -29,6 +37,7 @@ impl Page {
             Page::Warframes => Icon::Warframe,
             Page::Relics => Icon::Relic,
             Page::Search => Icon::Search,
+            Page::Wiki => Icon::Wiki,
             Page::Settings => Icon::Settings,
         }
     }

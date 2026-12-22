@@ -241,21 +241,25 @@ impl RelicsPage {
                         .show(ui, |ui| {
                             ui.strong("Ideal");
                             match &d.ideal {
-                                Some(m) => ui.label(format!(
-                                    "{} ({} per reward)",
-                                    format::mission(m),
-                                    format::percent(m.relic_chance)
-                                )),
+                                Some(m) => ui
+                                    .label(format!(
+                                        "{} ({} per reward)",
+                                        format::mission(m),
+                                        format::percent(m.relic_chance)
+                                    ))
+                                    .on_hover_text(format::mission_hint(m)),
                                 None => ui.weak("—"),
                             };
                             ui.end_row();
                             ui.strong("Preferred");
                             match &d.preferred {
-                                Some(m) => ui.label(format!(
-                                    "{} ({} per reward)",
-                                    format::mission(m),
-                                    format::percent(m.relic_chance)
-                                )),
+                                Some(m) => ui
+                                    .label(format!(
+                                        "{} ({} per reward)",
+                                        format::mission(m),
+                                        format::percent(m.relic_chance)
+                                    ))
+                                    .on_hover_text(format::mission_hint(m)),
                                 None if d.preferred_types.is_empty() => {
                                     ui.weak("Set preferred mission types in Settings.")
                                 }
@@ -338,16 +342,33 @@ impl RelicsPage {
                                         };
                                         ui.label(t(&m.node));
                                         ui.label(t(&m.planet));
+                                        let hint = format::rotation_hint(
+                                            &m.game_mode,
+                                            m.rotation.as_deref(),
+                                        );
+                                        let mode_tip = match (
+                                            relicview_core::rotations::rules_for(&m.game_mode),
+                                            preferred,
+                                        ) {
+                                            (Some(r), true) => format!(
+                                                "{}\nOne of your preferred mission types",
+                                                r.summary
+                                            ),
+                                            (Some(r), false) => r.summary.to_owned(),
+                                            (None, true) => {
+                                                "One of your preferred mission types".to_owned()
+                                            }
+                                            (None, false) => String::new(),
+                                        };
                                         let mode = ui.label(t(&m.game_mode));
-                                        if preferred {
-                                            mode.on_hover_text(
-                                                "One of your preferred mission types",
-                                            );
+                                        if !mode_tip.is_empty() {
+                                            mode.on_hover_text(mode_tip);
                                         }
                                         ui.label(t(m
                                             .rotation
                                             .as_deref()
-                                            .unwrap_or("End of mission")));
+                                            .unwrap_or("End of mission")))
+                                            .on_hover_text(hint);
                                         ui.label(t(&format::percent(m.relic_chance)));
                                         ui.end_row();
                                     }

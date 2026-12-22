@@ -1,7 +1,20 @@
 //! Text for missions and chances, shared by the pages.
 
 use chrono::{DateTime, Local, Utc};
+use relicview_core::rotations;
 use relicview_core::{FarmOption, MissionOption};
+
+/// What it takes to get this rotation's reward in this mission type, for tooltips.
+pub fn rotation_hint(game_mode: &str, rotation: Option<&str>) -> String {
+    rotations::describe(game_mode, rotation).unwrap_or_else(|| match rotation {
+        Some(r) => format!("{game_mode}, rotation {r}: no details for this mission type."),
+        None => format!("{game_mode}: one reward for completing the mission."),
+    })
+}
+
+pub fn mission_hint(m: &MissionOption) -> String {
+    rotation_hint(&m.game_mode, m.rotation.as_deref())
+}
 
 /// In the user's time zone, e.g. "Thu Jan 7, 12:20".
 pub fn local_time(t: DateTime<Utc>) -> String {
@@ -37,9 +50,10 @@ pub fn farm_tooltip(f: &FarmOption, chance_intact: Option<f64>) -> String {
         .map(|c| format!(" × {} part chance (Intact)", percent(c)))
         .unwrap_or_default();
     format!(
-        "Per mission reward: {} chance of {}{part} = {}",
+        "Per mission reward: {} chance of {}{part} = {}\n\n{}",
         percent(f.mission.relic_chance),
         f.relic,
-        percent(f.part_chance)
+        percent(f.part_chance),
+        mission_hint(&f.mission)
     )
 }

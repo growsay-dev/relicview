@@ -31,6 +31,12 @@ quick lookups and scripting.
 - **Mission preferences.** Tick the mission types you enjoy (Survival, Capture, Defense…)
   and RelicView remembers them.
 - **Search.** Look up any relic, item or mission across all drop tables.
+- **Rotation help.** Hover over a mission's rotation (A, B, C or end of mission) to see
+  what earns that reward in its mission type, e.g. "Survival, rotation C: at 20 minutes
+  (then 40, and so on)". The **Wiki** tab lists these rules for every mission type that
+  drops relics, with links to the [Warframe wiki](https://wiki.warframe.com/w/Mission_Rewards)
+  pages they come from. Where the wiki doesn't say what decides a rotation (some
+  Assassination, Skirmish and Circuit tables), RelicView says so rather than guessing.
 - **Theme.** Switch between dark and light mode in Settings, and pick your own Prime
   Resurgence highlight colour as a hex code (e.g. `#F2C254`), or leave it on
   **Automatic** for a gold that suits the theme.
@@ -43,7 +49,7 @@ quick lookups and scripting.
 Missions are ranked by the chance that a single mission reward gets you the part: the
 chance the reward is the relic, times the chance of the part when the relic is opened
 Intact. Ties go to the faster reward: end of mission first, then rotation A, B, C.
-Hover over a result in the app to see the breakdown.
+Hover over a result in the app to see the breakdown and what the rotation takes.
 
 Not yet included: how long each rotation takes, bounty rewards (Cetus, Cambion Drift),
 and event-only nodes.
@@ -175,9 +181,10 @@ RELICVIEW_SCREENSHOT=/tmp/shot.ppm cargo gui -- --warframe volt
 ```
 
 The app captures the window once loading finishes, then quits.
-`RELICVIEW_SCREENSHOT_PAGE=relics` (or `search`, `settings`) captures a different page instead.
-`RELICVIEW_SCREENSHOT_SCROLL=x,y,lines` scrolls the mouse wheel over point (x, y) first,
-for checking scrolled layouts (negative `lines` scrolls up).
+`RELICVIEW_SCREENSHOT_PAGE=relics` (or `search`, `wiki`, `settings`) captures a different
+page instead. `RELICVIEW_SCREENSHOT_SCROLL=x,y,lines` puts the pointer at (x, y) and
+scrolls the mouse wheel there first, for checking scrolled layouts (negative `lines`
+scrolls up). With `lines` set to 0 it just hovers, long enough for tooltips to appear.
 
 ### Changing the icon
 
