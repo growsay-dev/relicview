@@ -25,11 +25,19 @@ quick lookups and scripting.
   and preferred mission, and every mission that drops it. Relics and warframe parts link
   to each other's pages.
 - **Prime Resurgence.** Primes and relics in Varzia's current Prime Resurgence rotation
-  are shown in gold and listed first, stay visible with **Hide vaulted** on, and the
+  are shown in gold, stay visible with **Hide vaulted** on, and the
   status bar says what's in the rotation and until when. Resurgence relics are ordinary
   relics (e.g. Axi B10), so their pages show their full contents. A featured Prime's page
   links the relics Varzia sells for it, and other vaulted Primes show when they were last
   in Resurgence.
+- **Prime Legends.** Prime warframes permanently unvaulted by Prime Legends (Update 45:
+  Tau), and their relics, are shown in cyan, with a note on their pages. RelicView
+  spots them from the drop data: Prime Legends relics are the ones that drop on Perita,
+  and a Prime Legends warframe has every part in one of them.
+- **Sorting.** The warframe and relic lists have a **Sort** dropdown: **Name**
+  (alphabetical, with "Lith A2" before "Lith A10") or **Source** (Prime Legends, then
+  Prime Resurgence, then standard, then vaulted, each alphabetical). Each list remembers
+  its choice.
 - **Squad drop chances.** Every page with relic chances (Arsenal, Relics, Search) has a
   **Players** dropdown, 1 to 4 (4 by default). Chances are shown for a squad where
   everyone opens the same relic at the same refinement: each player can pick any reward
@@ -50,8 +58,8 @@ quick lookups and scripting.
   pages they come from. Where the wiki doesn't say what decides a rotation (some
   Assassination, Skirmish and Circuit tables), RelicView says so rather than guessing.
 - **Theme.** Switch between dark and light mode in Settings, and pick your own Prime
-  Resurgence highlight color as a hex code (e.g. `#F2C254`), or leave it on
-  **Automatic** for a gold that suits the theme.
+  Resurgence and Prime Legends highlight colors as hex codes (e.g. `#F2C254`), or leave
+  them on **Automatic** for a gold and a cyan that suit the theme.
 - **Works offline.** Drop tables are kept locally and refreshed automatically when
   Digital Extremes publishes new ones. The last Prime Resurgence rotation is cached too,
   and checked again when it ends.

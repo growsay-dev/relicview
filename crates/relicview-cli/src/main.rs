@@ -175,6 +175,8 @@ async fn run() -> Result<()> {
                         "  (vaulted: {}/{} parts farmable)",
                         w.farmable_parts, w.total_parts
                     )
+                } else if w.prime_legends {
+                    "  (Prime Legends)".to_owned()
                 } else {
                     String::new()
                 };

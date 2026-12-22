@@ -39,31 +39,48 @@ pub fn part_label<'a>(warframe: &str, item: &'a str) -> Option<&'a str> {
     WARFRAME_PARTS.contains(&rest).then_some(rest)
 }
 
-/// Farmable vs total parts for each warframe in `warframes`.
-/// `rows` are relic contents (any refinement); `vaulted_relics` holds relics no current
-/// mission drops.
+/// Where Prime Legends relics drop. Prime Legends (Update 45: Tau) permanently unvaults
+/// a group of Prime warframes, and their relics come from this planet's drop tables
+/// (<https://wiki.warframe.com/w/Prime_Legends>). No API lists the group, so a warframe
+/// counts as Prime Legends when every part has a relic that drops here. In the December
+/// 2026 data that's exactly the ten Legends warframes (Ash, Ember, Frost, Loki, Mag,
+/// Mesa, Nova, Nyx, Rhino and Volt).
+pub const PRIME_LEGENDS_PLANET: &str = "Perita";
+
+/// Status of each warframe in `warframes`: farmable vs total parts, and Prime Legends.
+///
+/// - `rows` are relic contents (any refinement).
+/// - `vaulted_relics` holds relics no current mission drops.
+/// - `prime_legends_relics` holds relics that drop on [`PRIME_LEGENDS_PLANET`].
 pub fn warframe_summaries(
     warframes: &[String],
     rows: &[RelicRewardRow],
     vaulted_relics: &HashSet<String>,
+    prime_legends_relics: &HashSet<String>,
 ) -> Vec<WarframeSummary> {
     warframes
         .iter()
         .map(|w| {
             let mut parts: BTreeSet<&str> = BTreeSet::new();
             let mut farmable: BTreeSet<&str> = BTreeSet::new();
+            let mut farmable_on_legends_planet: BTreeSet<&str> = BTreeSet::new();
             for r in rows {
-                if let Some(part) = part_label(w, &r.item) {
-                    parts.insert(part);
-                    if !vaulted_relics.contains(&r.relic) {
-                        farmable.insert(part);
-                    }
+                let Some(part) = part_label(w, &r.item) else {
+                    continue;
+                };
+                parts.insert(part);
+                if !vaulted_relics.contains(&r.relic) {
+                    farmable.insert(part);
+                }
+                if prime_legends_relics.contains(&r.relic) {
+                    farmable_on_legends_planet.insert(part);
                 }
             }
             WarframeSummary {
                 name: w.clone(),
                 farmable_parts: farmable.len(),
                 total_parts: parts.len(),
+                prime_legends: !parts.is_empty() && farmable_on_legends_planet == parts,
             }
         })
         .collect()
@@ -420,6 +437,7 @@ mod tests {
             name: name.into(),
             tier: tier.into(),
             vaulted: false,
+            prime_legends: false,
         };
         let mut v = vec![
             mk("Axi", "Axi A1 Relic"),
@@ -516,7 +534,7 @@ mod tests {
         ];
         let vaulted: HashSet<String> = ["Axi V2 Relic".to_string()].into();
         let names = vec!["Mag Prime".to_string(), "Volt Prime".to_string()];
-        let s = warframe_summaries(&names, &rows, &vaulted);
+        let s = warframe_summaries(&names, &rows, &vaulted, &HashSet::new());
         assert_eq!(
             (s[0].farmable_parts, s[0].total_parts, s[0].vaulted()),
             (1, 1, false)
@@ -569,6 +587,42 @@ mod tests {
         assert!(
             (radiant - 34.39).abs() < 1e-9,
             "1 - 0.9^4 = 34.39%, got {radiant}"
+        );
+    }
+
+    #[test]
+    fn prime_legends_needs_every_part_on_the_legends_planet() {
+        let rows = [
+            reward(
+                "Lith V1 Relic",
+                "Intact",
+                "Volt Prime Blueprint",
+                "Rare",
+                2.0,
+            ),
+            reward(
+                "Lith V1 Relic",
+                "Intact",
+                "Mag Prime Blueprint",
+                "Rare",
+                2.0,
+            ),
+            reward(
+                "Axi M1 Relic",
+                "Intact",
+                "Mag Prime Systems Blueprint",
+                "Rare",
+                2.0,
+            ),
+        ];
+        // Lith V1 drops on Perita; Axi M1 doesn't.
+        let legends_relics: HashSet<String> = ["Lith V1 Relic".to_string()].into();
+        let names = vec!["Mag Prime".to_string(), "Volt Prime".to_string()];
+        let s = warframe_summaries(&names, &rows, &HashSet::new(), &legends_relics);
+        assert!(!s[0].prime_legends, "Mag Prime's Systems aren't on Perita");
+        assert!(
+            s[1].prime_legends,
+            "all of Volt Prime's parts are on Perita"
         );
     }
 }

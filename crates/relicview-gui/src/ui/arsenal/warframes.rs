@@ -3,15 +3,20 @@
 
 use eframe::egui::{self, RichText};
 use relicview_core::{
-    ChanceSettings, FarmOption, PartPlan, Refinement, RelicOption, Resurgence, WarframePlan,
-    WarframeSummary,
+    ChanceSettings, FarmOption, ListOrder, PartPlan, Refinement, RelicOption, Resurgence,
+    WarframePlan, WarframeSummary,
 };
 
 use crate::ui::chance_picker;
 use crate::ui::format;
+use crate::ui::list_order::{self, SourceGroup};
 use crate::ui::nav::Nav;
 use crate::ui::tasks::Tasks;
 use crate::ui::theme;
+
+/// Shown for Prime Legends warframes (see `relicview_core::plan::PRIME_LEGENDS_PLANET`).
+const PRIME_LEGENDS_NOTE: &str = "Prime Legends: permanently unvaulted. Its relics drop \
+    on Perita, and Varzia sells it for Regal Aya.";
 
 #[derive(Default)]
 pub struct WarframesPage {
@@ -20,6 +25,8 @@ pub struct WarframesPage {
     pub names: Vec<String>,
     filter: String,
     pub hide_vaulted: bool,
+    /// The "Sort" dropdown.
+    pub order: ListOrder,
     pub selected: Option<String>,
     plan: Option<WarframePlan>,
     loading: bool,
@@ -123,6 +130,7 @@ impl WarframesPage {
             .on_hover_text(
                 "Hide Primes with at least one part that no current mission drops a relic for",
             );
+        list_order::sort_dropdown(ui, "warframes", &mut self.order);
         ui.add_space(4.0);
         let filter = self.filter.trim().to_lowercase();
         let mut clicked = None;
@@ -132,31 +140,32 @@ impl WarframesPage {
                 if self.list.is_empty() {
                     ui.weak("No warframes yet. Drop data is downloading…");
                 }
-                let gold = theme::resurgence(ui);
                 let resurgence = self.resurgence.as_ref();
-                let in_resurgence =
-                    |w: &WarframeSummary| resurgence.is_some_and(|r| r.has_warframe(&w.name));
-                // Resurgence Primes count as available, so Hide vaulted keeps them.
-                let visible = self.list.iter().filter(|w| {
-                    !(self.hide_vaulted && w.vaulted() && !in_resurgence(w))
-                        && w.name.to_lowercase().contains(&filter)
+                let mut visible: Vec<&WarframeSummary> = self
+                    .list
+                    .iter()
+                    .filter(|w| {
+                        let hidden =
+                            self.hide_vaulted && self.source_group(w) == SourceGroup::Vaulted;
+                        !hidden && w.name.to_lowercase().contains(&filter)
+                    })
+                    .collect();
+                visible.sort_by_cached_key(|w| {
+                    list_order::sort_key(self.order, &w.name, self.source_group(w))
                 });
                 for w in visible {
                     let selected = self.selected.as_ref() == Some(&w.name);
-                    let text = if in_resurgence(w) {
-                        RichText::new(&w.name).color(gold)
-                    } else if w.vaulted() {
-                        RichText::new(&w.name).weak()
-                    } else {
-                        RichText::new(&w.name)
-                    };
+                    let group = self.source_group(w);
+                    let text = group.styled_name(ui, &w.name);
                     let mut resp = ui.selectable_label(selected, text);
-                    if let Some(r) = resurgence.filter(|_| in_resurgence(w)) {
+                    if let Some(r) = resurgence.filter(|_| group == SourceGroup::PrimeResurgence) {
                         resp = resp.on_hover_text(format!(
                             "In Prime Resurgence until {}",
                             format::local_time(r.expiry)
                         ));
-                    } else if w.vaulted() {
+                    } else if group == SourceGroup::PrimeLegends {
+                        resp = resp.on_hover_text(PRIME_LEGENDS_NOTE);
+                    } else if group == SourceGroup::Vaulted {
                         resp = resp.on_hover_text(format!(
                             "Vaulted: {} of {} parts farmable",
                             w.farmable_parts, w.total_parts
@@ -177,13 +186,27 @@ impl WarframesPage {
             ui.centered_and_justified(|ui| ui.weak("Select a warframe."));
             return None;
         };
+        let group = self
+            .list
+            .iter()
+            .find(|w| &w.name == name)
+            .map_or(SourceGroup::Standard, |w| self.source_group(w));
+        let highlight = group.highlight();
         ui.horizontal(|ui| {
-            ui.heading(name);
+            match highlight {
+                Some(highlight) => {
+                    ui.heading(RichText::new(name).color(theme::color(ui, highlight)))
+                }
+                None => ui.heading(name),
+            };
             if self.loading {
                 ui.spinner();
             }
             chance_picker::show_at_right(ui, "warframes", chances);
         });
+        if group == SourceGroup::PrimeLegends {
+            ui.label(RichText::new(PRIME_LEGENDS_NOTE).color(theme::prime_legends(ui)));
+        }
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
@@ -214,6 +237,16 @@ impl WarframesPage {
 }
 
 impl WarframesPage {
+    /// Where a warframe comes from, which decides its color and its place when sorting
+    /// by Source.
+    fn source_group(&self, w: &WarframeSummary) -> SourceGroup {
+        let in_resurgence = self
+            .resurgence
+            .as_ref()
+            .is_some_and(|r| r.has_warframe(&w.name));
+        SourceGroup::of(in_resurgence, w.prime_legends, w.vaulted())
+    }
+
     /// Gold banner if `name` is in the current Prime Resurgence; for other vaulted Primes,
     /// when they were last in it.
     fn resurgence_banner(&self, ui: &mut egui::Ui, name: &str) -> Option<Nav> {

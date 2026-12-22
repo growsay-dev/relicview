@@ -162,7 +162,16 @@ impl RelicService {
             .filter(|(_, _, vaulted)| *vaulted)
             .map(|(name, _, _)| name)
             .collect();
-        Ok(plan::warframe_summaries(&names, &rows, &vaulted))
+        let prime_legends_relics = self
+            .db
+            .relics_dropped_on_planet(plan::PRIME_LEGENDS_PLANET)
+            .await?;
+        Ok(plan::warframe_summaries(
+            &names,
+            &rows,
+            &vaulted,
+            &prime_legends_relics,
+        ))
     }
 
     /// Relics for each of `warframe`'s parts, with the ideal and preferred mission for each.
@@ -191,12 +200,17 @@ impl RelicService {
 
     /// Every relic, in natural order (Lith A2 before Lith A10), marking vaulted ones.
     pub async fn relics(&self) -> Result<Vec<RelicSummary>> {
+        let prime_legends_relics = self
+            .db
+            .relics_dropped_on_planet(plan::PRIME_LEGENDS_PLANET)
+            .await?;
         let mut relics: Vec<RelicSummary> = self
             .db
             .relic_list()
             .await?
             .into_iter()
             .map(|(name, tier, vaulted)| RelicSummary {
+                prime_legends: prime_legends_relics.contains(&name),
                 name,
                 tier,
                 vaulted,

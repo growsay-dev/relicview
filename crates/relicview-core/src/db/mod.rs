@@ -1,5 +1,6 @@
 //! Local SQLite storage. The pool is cheap to clone and safe to share across tasks.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -242,6 +243,19 @@ impl Database {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(|(s,)| s).collect())
+    }
+
+    /// Relics that a non-event mission on `planet` drops, e.g. "Lith V20 Relic".
+    pub async fn relics_dropped_on_planet(&self, planet: &str) -> Result<HashSet<String>> {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT DISTINCT mr.item
+             FROM mission_rewards mr JOIN missions m ON m.id = mr.mission_id
+             WHERE m.planet = ? AND NOT m.is_event AND mr.item LIKE '% Relic'",
+        )
+        .bind(planet)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|(relic,)| relic).collect())
     }
 
     /// Every relic with its tier and whether any non-event mission drops it.

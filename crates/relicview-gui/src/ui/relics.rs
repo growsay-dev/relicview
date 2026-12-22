@@ -2,26 +2,40 @@
 
 use eframe::egui::{self, RichText};
 use relicview_core::plan::warframe_for_part;
-use relicview_core::{ChanceSettings, Refinement, RelicDetail, RelicSummary, Resurgence};
+use relicview_core::{
+    ChanceSettings, ListOrder, Refinement, RelicDetail, RelicSummary, Resurgence,
+};
 
 use super::chance_picker;
 use super::format;
+use super::list_order::{self, SourceGroup};
 use super::nav::Nav;
 use super::tasks::Tasks;
 use super::theme;
+
+/// Shown for Prime Legends relics (see `relicview_core::plan::PRIME_LEGENDS_PLANET`).
+const PRIME_LEGENDS_NOTE: &str = "Prime Legends relic: it drops on Perita.";
+
+/// One row of the relic list.
+struct ListEntry<'a> {
+    name: &'a str,
+    group: SourceGroup,
+}
 
 #[derive(Default)]
 pub struct RelicsPage {
     pub list: Vec<RelicSummary>,
     filter: String,
     pub hide_vaulted: bool,
+    /// The "Sort" dropdown.
+    pub order: ListOrder,
     pub selected: Option<String>,
     detail: Option<RelicDetail>,
     loading: bool,
     error: Option<String>,
     /// Name from `--relic` or another page, selected once the list has loaded.
     pending: Option<String>,
-    /// Current Prime Resurgence: its relics are listed first, in gold.
+    /// Current Prime Resurgence: its relics are shown in gold.
     resurgence: Option<Resurgence>,
     /// Whether the first Resurgence check has finished (for debug screenshots).
     resurgence_checked: bool,
@@ -71,8 +85,12 @@ impl RelicsPage {
         self.resurgence_checked
     }
 
-    fn is_resurgence_relic(&self, name: &str) -> bool {
-        self.resurgence.as_ref().is_some_and(|r| r.has_relic(name))
+    fn source_group(&self, relic: &RelicSummary) -> SourceGroup {
+        let in_resurgence = self
+            .resurgence
+            .as_ref()
+            .is_some_and(|r| r.has_relic(&relic.name));
+        SourceGroup::of(in_resurgence, relic.prime_legends, relic.vaulted)
     }
 
     /// Select a relic by name ("axi a6", "Axi A6 Relic"). Waits for the list if needed.
@@ -129,29 +147,25 @@ impl RelicsPage {
         ui.add_space(6.0);
         ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter relics"));
         ui.checkbox(&mut self.hide_vaulted, "Hide vaulted");
+        list_order::sort_dropdown(ui, "relics", &mut self.order);
         ui.add_space(4.0);
         let filter = self.filter.trim().to_lowercase();
         let matches = |name: &str| name.to_lowercase().contains(&filter);
 
-        // (name, vaulted, in Resurgence). Resurgence relics are listed first and count as
-        // available, so Hide vaulted keeps them.
-        let mut visible: Vec<(&str, bool, bool)> = self
+        let mut visible: Vec<ListEntry> = self
             .list
             .iter()
-            .map(|r| {
-                (
-                    r.name.as_str(),
-                    r.vaulted,
-                    self.is_resurgence_relic(&r.name),
-                )
+            .map(|r| ListEntry {
+                name: &r.name,
+                group: self.source_group(r),
             })
-            .filter(|&(name, vaulted, res)| {
-                !(self.hide_vaulted && vaulted && !res) && matches(name)
+            .filter(|e| {
+                let hidden = self.hide_vaulted && e.group == SourceGroup::Vaulted;
+                !hidden && matches(e.name)
             })
             .collect();
-        visible.sort_by_key(|&(_, _, res)| !res); // stable: keeps the natural order otherwise
+        visible.sort_by_cached_key(|e| list_order::sort_key(self.order, e.name, e.group));
 
-        let gold = theme::resurgence(ui);
         let until = self
             .resurgence
             .as_ref()
@@ -170,26 +184,23 @@ impl RelicsPage {
                 if self.list.is_empty() {
                     ui.weak("No relics yet. Drop data is downloading…");
                 }
-                for &(name, vaulted, resurgence) in &visible[range] {
-                    let selected = self.selected.as_deref() == Some(name);
-                    let text = if resurgence {
-                        RichText::new(name).color(gold)
-                    } else if vaulted {
-                        RichText::new(name).weak()
-                    } else {
-                        RichText::new(name)
+                for entry in &visible[range] {
+                    let selected = self.selected.as_deref() == Some(entry.name);
+                    let text = entry.group.styled_name(ui, entry.name);
+                    let resp = ui.selectable_label(selected, text);
+                    let resp = match entry.group {
+                        SourceGroup::PrimeResurgence => {
+                            let until = until.as_deref().unwrap_or_default();
+                            resp.on_hover_text(format!(
+                                "Prime Resurgence: sold by Varzia until {until}"
+                            ))
+                        }
+                        SourceGroup::PrimeLegends => resp.on_hover_text(PRIME_LEGENDS_NOTE),
+                        SourceGroup::Vaulted => resp.on_hover_text("Vaulted"),
+                        SourceGroup::Standard => resp,
                     };
-                    let mut resp = ui.selectable_label(selected, text);
-                    if resurgence {
-                        let until = until.as_deref().unwrap_or_default();
-                        resp = resp.on_hover_text(format!(
-                            "Prime Resurgence: sold by Varzia until {until}"
-                        ));
-                    } else if vaulted {
-                        resp = resp.on_hover_text("Vaulted");
-                    }
                     if resp.clicked() && !selected {
-                        clicked = Some(name.to_owned());
+                        clicked = Some(entry.name.to_owned());
                     }
                 }
             },
@@ -211,12 +222,18 @@ impl RelicsPage {
         };
         let resurgence = self.resurgence.as_ref().filter(|r| r.has_relic(name));
         let gold = theme::resurgence(ui);
+        let group = self
+            .list
+            .iter()
+            .find(|r| &r.name == name)
+            .map_or(SourceGroup::Standard, |r| self.source_group(r));
         ui.horizontal(|ui| {
-            if resurgence.is_some() {
-                ui.heading(RichText::new(name).color(gold));
-            } else {
-                ui.heading(name);
-            }
+            match group.highlight() {
+                Some(highlight) => {
+                    ui.heading(RichText::new(name).color(theme::color(ui, highlight)))
+                }
+                None => ui.heading(name),
+            };
             if let Some(d) = self.detail.as_ref().filter(|d| &d.relic == name) {
                 if d.vaulted {
                     ui.weak("Vaulted")
@@ -239,6 +256,9 @@ impl RelicsPage {
                 ))
                 .color(gold),
             );
+        }
+        if group == SourceGroup::PrimeLegends {
+            ui.label(RichText::new(PRIME_LEGENDS_NOTE).color(theme::prime_legends(ui)));
         }
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);

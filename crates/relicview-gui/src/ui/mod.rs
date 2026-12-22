@@ -7,6 +7,7 @@ mod arsenal;
 mod chance_picker;
 mod format;
 mod icons;
+mod list_order;
 mod nav;
 mod relics;
 mod screenshot;
@@ -171,6 +172,8 @@ impl RelicViewApp {
                     if let Some(p) = self.ok(r) {
                         self.arsenal.warframes.hide_vaulted = p.hide_vaulted_warframes;
                         self.relics.hide_vaulted = p.hide_vaulted_relics;
+                        self.arsenal.warframes.order = p.warframe_list_order;
+                        self.relics.order = p.relic_list_order;
                         self.saved_plan_inputs = PlanInputs::from_preferences(&p);
                         self.prefs = p;
                         self.prefs_loaded = true;
@@ -273,14 +276,20 @@ impl RelicViewApp {
         }
     }
 
-    /// The pages own their "Hide vaulted" checkboxes; save them when they change.
+    /// The lists own their "Hide vaulted" checkboxes and "Sort" dropdowns; save them
+    /// when they change.
     fn sync_page_preferences(&mut self) {
-        let warframes_changed =
-            self.arsenal.warframes.hide_vaulted != self.prefs.hide_vaulted_warframes;
-        let relics_changed = self.relics.hide_vaulted != self.prefs.hide_vaulted_relics;
-        if warframes_changed || relics_changed {
-            self.prefs.hide_vaulted_warframes = self.arsenal.warframes.hide_vaulted;
-            self.prefs.hide_vaulted_relics = self.relics.hide_vaulted;
+        let warframes = &self.arsenal.warframes;
+        let relics = &self.relics;
+        let changed = warframes.hide_vaulted != self.prefs.hide_vaulted_warframes
+            || relics.hide_vaulted != self.prefs.hide_vaulted_relics
+            || warframes.order != self.prefs.warframe_list_order
+            || relics.order != self.prefs.relic_list_order;
+        if changed {
+            self.prefs.hide_vaulted_warframes = warframes.hide_vaulted;
+            self.prefs.hide_vaulted_relics = relics.hide_vaulted;
+            self.prefs.warframe_list_order = warframes.order;
+            self.prefs.relic_list_order = relics.order;
             self.save_preferences();
         }
     }

@@ -129,6 +129,20 @@ pub struct Preferences {
     /// `resurgence_color_auto` is off.
     #[serde(default)]
     pub resurgence_color: Option<String>,
+    /// Pick the Prime Legends highlight color automatically (a cyan suited to the
+    /// theme).
+    #[serde(default = "yes")]
+    pub prime_legends_color_auto: bool,
+    /// Custom Prime Legends highlight color, "#RRGGBB", used when
+    /// `prime_legends_color_auto` is off.
+    #[serde(default)]
+    pub prime_legends_color: Option<String>,
+    /// Order of the warframe list.
+    #[serde(default)]
+    pub warframe_list_order: ListOrder,
+    /// Order of the relic list.
+    #[serde(default)]
+    pub relic_list_order: ListOrder,
     /// Squad size and refinement that relic drop chances are shown for.
     #[serde(default)]
     pub chances: ChanceSettings,
@@ -164,6 +178,28 @@ impl ChanceSettings {
     pub fn players(&self) -> u8 {
         self.squad_size
             .clamp(crate::squad::MIN_PLAYERS, crate::squad::MAX_PLAYERS)
+    }
+}
+
+/// How a list of warframes or relics is sorted (the "Sort" dropdown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+pub enum ListOrder {
+    /// Alphabetical, with numbers in number order ("Lith A2" before "Lith A10").
+    #[default]
+    Name,
+    /// Grouped by where it comes from: standard, then Prime Legends, then Prime
+    /// Resurgence; alphabetical within each group.
+    Source,
+}
+
+impl ListOrder {
+    pub const ALL: [ListOrder; 2] = [ListOrder::Name, ListOrder::Source];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ListOrder::Name => "Name",
+            ListOrder::Source => "Source",
+        }
     }
 }
 
@@ -236,6 +272,10 @@ impl Default for Preferences {
             light_mode: false,
             resurgence_color_auto: true,
             resurgence_color: None,
+            prime_legends_color_auto: true,
+            prime_legends_color: None,
+            warframe_list_order: ListOrder::default(),
+            relic_list_order: ListOrder::default(),
             chances: ChanceSettings::default(),
         }
     }
@@ -302,6 +342,9 @@ pub struct WarframeSummary {
     /// Parts with at least one relic that a current mission drops.
     pub farmable_parts: usize,
     pub total_parts: usize,
+    /// Part of Prime Legends: permanently unvaulted, with every part farmable from
+    /// relics that drop on Perita. See [`crate::plan::PRIME_LEGENDS_PLANET`].
+    pub prime_legends: bool,
 }
 
 impl WarframeSummary {
@@ -321,6 +364,9 @@ pub struct RelicSummary {
     pub name: String,
     pub tier: String,
     pub vaulted: bool,
+    /// A Prime Legends relic: it drops on Perita. See
+    /// [`crate::plan::PRIME_LEGENDS_PLANET`].
+    pub prime_legends: bool,
 }
 
 /// One item inside a relic, with its chance at each refinement.
@@ -370,6 +416,9 @@ mod tests {
         assert!(p.mission_types.contains("Survival"));
         assert!(!p.sidebar_collapsed && !p.hide_vaulted_warframes && !p.hide_vaulted_relics);
         assert!(!p.light_mode && p.resurgence_color_auto && p.resurgence_color.is_none());
+        assert!(p.prime_legends_color_auto && p.prime_legends_color.is_none());
+        assert_eq!(p.warframe_list_order, ListOrder::Name);
+        assert_eq!(p.relic_list_order, ListOrder::Name);
         assert_eq!(p.chances, ChanceSettings::default());
         assert_eq!(p.chances.squad_size, 4);
         assert_eq!(p.chances.refinement, Refinement::Intact);

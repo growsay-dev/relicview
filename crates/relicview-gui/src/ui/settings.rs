@@ -4,7 +4,7 @@ use eframe::egui::{self, RichText};
 use relicview_core::Preferences;
 
 use super::DataState;
-use super::theme;
+use super::theme::{self, Highlight};
 
 /// What the user did on this page this frame.
 pub enum SettingsAction {
@@ -16,16 +16,24 @@ pub enum SettingsAction {
 /// State the Settings page keeps between frames.
 #[derive(Default)]
 pub struct SettingsPage {
-    /// What's typed in the color box; saved only once it's a valid color.
+    resurgence_color_box: ColorBox,
+    prime_legends_color_box: ColorBox,
+}
+
+/// What's typed in one color box. It's saved only once it's a valid color, so this keeps
+/// the half-typed text between frames.
+#[derive(Default)]
+struct ColorBox {
     hex: String,
     /// `hex` has been filled in from the preferences.
-    hex_loaded: bool,
+    loaded: bool,
 }
 
 impl SettingsPage {
-    /// Saved preferences arrived: show their color, not the defaults'.
+    /// Saved preferences arrived: show their colors, not the defaults'.
     pub fn on_preferences_loaded(&mut self) {
-        self.hex_loaded = false;
+        self.resurgence_color_box.loaded = false;
+        self.prime_legends_color_box.loaded = false;
     }
 
     pub fn show(
@@ -36,6 +44,13 @@ impl SettingsPage {
         data: &DataState,
     ) -> SettingsAction {
         show(ui, prefs, mission_types, data, self)
+    }
+
+    fn color_box(&mut self, highlight: Highlight) -> &mut ColorBox {
+        match highlight {
+            Highlight::Resurgence => &mut self.resurgence_color_box,
+            Highlight::PrimeLegends => &mut self.prime_legends_color_box,
+        }
     }
 
     fn theme_section(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences) -> bool {
@@ -55,77 +70,93 @@ impl SettingsPage {
                 });
                 ui.end_row();
 
-                ui.label("Prime Resurgence color");
-                ui.horizontal(|ui| {
+                for highlight in Highlight::ALL {
+                    ui.label(format!("{} color", highlight.label()));
                     // The automatic color depends on the theme, which may have just changed.
-                    let auto_hex = theme::to_hex(theme::auto_gold(!prefs.light_mode));
-                    if !self.hex_loaded {
-                        self.hex = prefs.resurgence_color.clone().unwrap_or(auto_hex.clone());
-                        self.hex_loaded = true;
-                    }
-                    if ui
-                        .checkbox(&mut prefs.resurgence_color_auto, "Automatic")
-                        .on_hover_text("Use the built-in gold, adjusted for light or dark mode")
-                        .changed()
-                    {
-                        if !prefs.resurgence_color_auto {
-                            // Start the custom color from the one currently shown.
-                            let start = prefs.resurgence_color.clone().unwrap_or(auto_hex.clone());
-                            self.hex = start.clone();
-                            prefs.resurgence_color = Some(start);
-                        }
-                        changed = true;
-                    }
-
-                    let auto = prefs.resurgence_color_auto;
-                    let mut shown = if auto {
-                        auto_hex.clone()
-                    } else {
-                        self.hex.clone()
-                    };
-                    let edit = ui.add_enabled(
-                        !auto,
-                        egui::TextEdit::singleline(&mut shown)
-                            .char_limit(7)
-                            .desired_width(72.0)
-                            .font(egui::TextStyle::Monospace)
-                            .hint_text("#RRGGBB"),
-                    );
-                    let valid = theme::parse_hex(&shown);
-                    if !auto && edit.changed() {
-                        self.hex = shown;
-                        if let Some(c) = valid {
-                            prefs.resurgence_color = Some(theme::to_hex(c));
-                            changed = true;
-                        }
-                    }
-
-                    // Swatch: the color that is (or would be) used.
-                    let preview = valid.unwrap_or_else(|| theme::resurgence(ui));
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 3.0, preview);
-                    ui.painter().rect_stroke(
-                        rect,
-                        3.0,
-                        ui.visuals().widgets.noninteractive.bg_stroke,
-                        egui::StrokeKind::Inside,
-                    );
-                    if !auto && valid.is_none() {
-                        ui.colored_label(
-                            ui.visuals().error_fg_color,
-                            "Use a hex color like #F2C254",
-                        );
-                    }
-                });
-                ui.end_row();
+                    let dark_mode = !prefs.light_mode;
+                    let (auto, custom_hex) = highlight.saved_choice(prefs);
+                    let color_box = self.color_box(highlight);
+                    changed |= color_row(ui, highlight, dark_mode, auto, custom_hex, color_box);
+                    ui.end_row();
+                }
             });
         ui.horizontal(|ui| {
             ui.weak("Preview:");
             ui.label(RichText::new("Sevagoth Prime").color(theme::resurgence(ui)));
+            ui.label(RichText::new("Volt Prime").color(theme::prime_legends(ui)));
         });
         changed
     }
+}
+
+/// One color setting: an "Automatic" checkbox, a hex box (disabled while Automatic is
+/// checked) and a swatch. Returns `true` when the saved choice changed.
+fn color_row(
+    ui: &mut egui::Ui,
+    highlight: Highlight,
+    dark_mode: bool,
+    auto: &mut bool,
+    custom_hex: &mut Option<String>,
+    color_box: &mut ColorBox,
+) -> bool {
+    let mut changed = false;
+    let auto_hex = theme::to_hex(highlight.auto_color(dark_mode));
+    if !color_box.loaded {
+        color_box.hex = custom_hex.clone().unwrap_or(auto_hex.clone());
+        color_box.loaded = true;
+    }
+    ui.horizontal(|ui| {
+        let auto_toggled = ui
+            .checkbox(auto, "Automatic")
+            .on_hover_text("Use the built-in color, adjusted for light or dark mode")
+            .changed();
+        if auto_toggled {
+            if !*auto {
+                // Start the custom color from the one currently shown.
+                let start = custom_hex.clone().unwrap_or(auto_hex.clone());
+                color_box.hex = start.clone();
+                *custom_hex = Some(start);
+            }
+            changed = true;
+        }
+
+        let mut shown = if *auto {
+            auto_hex.clone()
+        } else {
+            color_box.hex.clone()
+        };
+        let edit = ui.add_enabled(
+            !*auto,
+            egui::TextEdit::singleline(&mut shown)
+                .char_limit(7)
+                .desired_width(72.0)
+                .font(egui::TextStyle::Monospace)
+                .hint_text("#RRGGBB"),
+        );
+        let valid = theme::parse_hex(&shown);
+        if !*auto && edit.changed() {
+            color_box.hex = shown;
+            if let Some(c) = valid {
+                *custom_hex = Some(theme::to_hex(c));
+                changed = true;
+            }
+        }
+
+        // Swatch: the color that is (or would be) used.
+        let preview = valid.unwrap_or_else(|| theme::color(ui, highlight));
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 3.0, preview);
+        ui.painter().rect_stroke(
+            rect,
+            3.0,
+            ui.visuals().widgets.noninteractive.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        if !*auto && valid.is_none() {
+            ui.colored_label(ui.visuals().error_fg_color, "Use a hex color like #F2C254");
+        }
+    });
+    changed
 }
 
 /// An on/off switch, like a phone settings toggle. `true` = knob on the right.

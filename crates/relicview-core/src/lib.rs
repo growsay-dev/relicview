@@ -19,8 +19,9 @@ pub mod args;
 
 pub use config::{AppConfig, AppDirs};
 pub use models::{
-    ChanceSettings, DataInfo, DropEntry, FarmOption, MissionOption, PartPlan, Preferences,
-    Refinement, RelicDetail, RelicItem, RelicOption, RelicSummary, WarframePlan, WarframeSummary,
+    ChanceSettings, DataInfo, DropEntry, FarmOption, ListOrder, MissionOption, PartPlan,
+    Preferences, Refinement, RelicDetail, RelicItem, RelicOption, RelicSummary, WarframePlan,
+    WarframeSummary,
 };
 pub use resurgence::Resurgence;
 pub use service::{RefreshOutcome, RelicService, SearchResult, Source};
