@@ -5,14 +5,19 @@
 
 mod arsenal;
 mod chance_picker;
+mod farming;
 mod format;
+mod history;
 mod icons;
+mod images;
 mod list_order;
 mod nav;
 mod relics;
 mod screenshot;
 mod search;
+mod sections;
 mod settings;
+mod tabs;
 mod tasks;
 mod theme;
 mod wiki;
@@ -23,6 +28,8 @@ use eframe::egui;
 use relicview_core::{DataInfo, Preferences, RefreshOutcome, RelicService, Resurgence};
 use tokio::runtime::Handle;
 
+use arsenal::primes::ListSettings;
+use history::{History, Location};
 use nav::{Nav, Page};
 use settings::SettingsAction;
 use tasks::{Event, Tasks};
@@ -30,8 +37,10 @@ use tasks::{Event, Tasks};
 /// What to show first (from command-line flags).
 #[derive(Debug, Default)]
 pub struct Launch {
-    pub warframe: Option<String>,
+    /// A Prime warframe or weapon to open, from `--warframe` or `--weapon`.
+    pub prime: Option<String>,
     pub relic: Option<String>,
+    pub resource: Option<String>,
 }
 
 /// State of the local drop-table copy.
@@ -66,6 +75,8 @@ pub struct RelicViewApp {
     prefs: Preferences,
     /// Preferences have been read from the database (don't save defaults over them).
     prefs_loaded: bool,
+    /// Whether the check for new crafting recipes has finished.
+    recipes_checked: bool,
     /// Plan inputs as last saved: plans are only recalculated when these change.
     saved_plan_inputs: PlanInputs,
     /// Recompute plans once the save in flight finishes.
@@ -80,6 +91,8 @@ pub struct RelicViewApp {
     resurgence: Option<Resurgence>,
     settings: settings::SettingsPage,
     wiki: wiki::WikiPage,
+    /// Where Back and Forward go.
+    history: History,
     /// When Resurgence was last requested (re-checked after the rotation ends).
     resurgence_requested: Option<std::time::Instant>,
 }
@@ -93,20 +106,40 @@ impl RelicViewApp {
         tasks.run(|s| async move { Event::DataInfo(s.data_info().await) });
         tasks.run(|s| async move { Event::Preferences(s.preferences().await) });
         tasks.load_mission_types();
-        tasks.load_warframes();
+        tasks.load_primes();
         tasks.load_relics();
+        tasks.load_resources();
+        tasks.images.load_item_images();
         tasks.load_resurgence();
         tasks.refresh(false);
 
         let screenshot = screenshot::ScreenshotJob::from_env();
-        let page = match screenshot.as_ref().and_then(|s| s.page.as_deref()) {
+        let screenshot_page = screenshot.as_ref().and_then(|s| s.page.as_deref());
+        let page = match screenshot_page {
             Some("settings") => Page::Settings,
             Some("search") => Page::Search,
-            Some("wiki") => Page::Wiki,
+            Some("wiki" | "resources") => Page::Wiki,
             Some("relics") => Page::Relics,
             Some(_) => Page::Arsenal,
-            None if launch.relic.is_some() && launch.warframe.is_none() => Page::Relics,
+            None if launch.prime.is_some() => Page::Arsenal,
+            None if launch.relic.is_some() => Page::Relics,
+            None if launch.resource.is_some() => Page::Wiki,
             None => Page::Arsenal,
+        };
+        let mut wiki = wiki::WikiPage {
+            resources: wiki::resources::ResourcesPage::with_pending(launch.resource),
+            ..Default::default()
+        };
+        if screenshot_page == Some("resources") || (page == Page::Wiki && screenshot_page.is_none())
+        {
+            wiki.current_tab = wiki::WikiTab::Resources;
+        }
+        let mut arsenal = arsenal::ArsenalPage::new(launch.prime);
+        arsenal.current_tab = match screenshot_page {
+            Some("primary") => relicview_core::PrimeKind::Primary,
+            Some("secondary") => relicview_core::PrimeKind::Secondary,
+            Some("melee") => relicview_core::PrimeKind::Melee,
+            _ => relicview_core::PrimeKind::Warframe,
         };
         Self {
             tasks,
@@ -119,16 +152,18 @@ impl RelicViewApp {
             },
             prefs: Preferences::default(),
             prefs_loaded: false,
+            recipes_checked: false,
             saved_plan_inputs: PlanInputs::default(),
             reload_after_save: false,
             mission_types: Vec::new(),
             error: None,
-            arsenal: arsenal::ArsenalPage::new(launch.warframe),
+            arsenal,
             relics: relics::RelicsPage::with_pending(launch.relic),
             search: Default::default(),
             resurgence: None,
             settings: Default::default(),
-            wiki: Default::default(),
+            wiki,
+            history: History::default(),
             resurgence_requested: Some(std::time::Instant::now()),
         }
     }
@@ -141,38 +176,67 @@ impl RelicViewApp {
                         self.data.info = info;
                     }
                 }
+                Event::RecipesRefreshed(r) => {
+                    self.recipes_checked = true;
+                    match r {
+                        // The open plans and resource get the new recipes, and the
+                        // weapon tabs their weapons (which Primes are weapons comes with
+                        // the recipes).
+                        Ok(true) => {
+                            self.tasks.load_primes();
+                            self.arsenal.reload(&self.tasks);
+                            self.tasks.load_resources();
+                            self.wiki.resources.reload(&self.tasks);
+                        }
+                        Ok(false) => {}
+                        // Plans work without recipes, so this isn't shown as an error.
+                        Err(e) => tracing::warn!("couldn't download crafting recipes: {e:#}"),
+                    }
+                }
                 Event::Refreshed(r) => {
                     self.data.refreshing = false;
+                    // Recipes are matched to the drop data's items, so check them after it.
+                    self.tasks.refresh_recipes();
                     if let Some(outcome) = self.ok(r) {
                         self.data.info = Some(outcome.info().clone());
                         if matches!(outcome, RefreshOutcome::Updated(_)) {
-                            self.tasks.load_warframes();
+                            self.tasks.load_primes();
                             self.tasks.load_relics();
                             self.tasks.load_mission_types();
-                            self.arsenal.warframes.reload(&self.tasks);
+                            self.arsenal.reload(&self.tasks);
                             self.relics.reload(&self.tasks);
+                            self.tasks.load_resources();
+                            self.wiki.resources.reload(&self.tasks);
                         }
                     }
                 }
-                Event::Warframes(r) => {
+                Event::Primes(r) => {
                     if let Some(list) = self.ok(r) {
-                        self.arsenal.warframes.on_list(list, &self.tasks);
+                        self.arsenal.on_list(list, &self.tasks);
                     }
                 }
-                Event::Plan { warframe, result } => {
-                    self.arsenal.warframes.on_plan(warframe, result)
-                }
+                Event::Plan { prime, result } => self.arsenal.on_plan(prime, result),
                 Event::Relics(r) => {
                     if let Some(list) = self.ok(r) {
                         self.relics.on_list(list, &self.tasks);
                     }
                 }
                 Event::Relic { relic, result } => self.relics.on_detail(relic, result),
+                Event::Resources(r) => {
+                    if let Some(list) = self.ok(r) {
+                        self.wiki.resources.on_list(list, &self.tasks);
+                    }
+                }
+                Event::Resource { resource, result } => {
+                    self.wiki.resources.on_detail(resource, result)
+                }
                 Event::Preferences(r) => {
                     if let Some(p) = self.ok(r) {
-                        self.arsenal.warframes.hide_vaulted = p.hide_vaulted_warframes;
+                        self.arsenal.list_settings = ListSettings {
+                            hide_vaulted: p.hide_vaulted_primes,
+                            order: p.prime_list_order,
+                        };
                         self.relics.hide_vaulted = p.hide_vaulted_relics;
-                        self.arsenal.warframes.order = p.warframe_list_order;
                         self.relics.order = p.relic_list_order;
                         self.saved_plan_inputs = PlanInputs::from_preferences(&p);
                         self.prefs = p;
@@ -182,8 +246,9 @@ impl RelicViewApp {
                 }
                 Event::PreferencesSaved(r) => {
                     if self.ok(r).is_some() && std::mem::take(&mut self.reload_after_save) {
-                        self.arsenal.warframes.reload(&self.tasks);
+                        self.arsenal.reload(&self.tasks);
                         self.relics.reload(&self.tasks);
+                        self.wiki.resources.reload(&self.tasks);
                     }
                 }
                 Event::MissionTypes(r) => {
@@ -215,7 +280,7 @@ impl RelicViewApp {
 
     fn set_resurgence(&mut self, r: Option<Resurgence>) {
         self.resurgence = r.clone();
-        self.arsenal.warframes.resurgence = r.clone();
+        self.arsenal.set_resurgence(r.clone());
         self.relics.set_resurgence(r);
     }
 
@@ -243,15 +308,110 @@ impl RelicViewApp {
 
     fn navigate(&mut self, nav: Nav) {
         match nav {
-            Nav::Warframe(w) => {
+            Nav::Prime(name) => {
                 self.page = Page::Arsenal;
-                self.arsenal.current_tab = arsenal::ArsenalTab::Warframes;
-                self.arsenal.warframes.select(&w, &self.tasks);
+                self.arsenal.select(&name, &self.tasks);
             }
             Nav::Relic(r) => {
                 self.page = Page::Relics;
                 self.relics.select(&r, &self.tasks);
             }
+            Nav::Resource(r) => {
+                self.page = Page::Wiki;
+                self.wiki.current_tab = wiki::WikiTab::Resources;
+                self.wiki.resources.select(&r, &self.tasks);
+            }
+        }
+    }
+
+    /// Where the app is now, for Back and Forward.
+    fn location(&self) -> Location {
+        match self.page {
+            Page::Arsenal => {
+                let tab = self.arsenal.current_tab;
+                Location::Arsenal {
+                    tab,
+                    selected: self.arsenal.selected(tab),
+                }
+            }
+            Page::Relics => Location::Relics(self.relics.selected.clone()),
+            Page::Search => Location::Search,
+            Page::Wiki => match self.wiki.current_tab {
+                wiki::WikiTab::Rotations => Location::WikiRotations,
+                wiki::WikiTab::Resources => {
+                    Location::WikiResources(self.wiki.resources.selected.clone())
+                }
+            },
+            Page::Settings => Location::Settings,
+        }
+    }
+
+    /// Show a place from the history. A list place with nothing selected keeps the
+    /// list's current selection.
+    fn go_to(&mut self, location: Location) {
+        match location {
+            Location::Arsenal { tab, selected } => {
+                self.page = Page::Arsenal;
+                self.arsenal.current_tab = tab;
+                if let Some(name) = selected {
+                    self.arsenal.select(&name, &self.tasks);
+                }
+            }
+            Location::Relics(selected) => {
+                self.page = Page::Relics;
+                if let Some(r) = selected {
+                    self.relics.select(&r, &self.tasks);
+                }
+            }
+            Location::Search => self.page = Page::Search,
+            Location::WikiRotations => {
+                self.page = Page::Wiki;
+                self.wiki.current_tab = wiki::WikiTab::Rotations;
+            }
+            Location::WikiResources(selected) => {
+                self.page = Page::Wiki;
+                self.wiki.current_tab = wiki::WikiTab::Resources;
+                if let Some(r) = selected {
+                    self.wiki.resources.select(&r, &self.tasks);
+                }
+            }
+            Location::Settings => self.page = Page::Settings,
+        }
+        self.history.arrived(self.location());
+    }
+
+    fn go_back(&mut self) {
+        if let Some(place) = self.history.back() {
+            self.go_to(place);
+        }
+    }
+
+    fn go_forward(&mut self) {
+        if let Some(place) = self.history.forward() {
+            self.go_to(place);
+        }
+    }
+
+    /// Back and Forward from the keyboard (Alt+← and Alt+→, or a keyboard's own Back and
+    /// Forward keys) and the mouse's side buttons. While a text field has focus, Alt+←
+    /// and Alt+→ are left to it.
+    fn history_shortcuts(&mut self, ui: &egui::Ui) {
+        use egui::{Key, Modifiers, PointerButton};
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        let (back, forward) = ui.input_mut(|i| {
+            let back = i.pointer.button_clicked(PointerButton::Extra1)
+                || i.consume_key(Modifiers::NONE, Key::BrowserBack)
+                || (!typing && i.consume_key(Modifiers::ALT, Key::ArrowLeft));
+            let forward = i.pointer.button_clicked(PointerButton::Extra2)
+                || i.consume_key(Modifiers::NONE, Key::BrowserForward)
+                || (!typing && i.consume_key(Modifiers::ALT, Key::ArrowRight));
+            (back, forward)
+        });
+        if back {
+            self.go_back();
+        }
+        if forward {
+            self.go_forward();
         }
     }
 
@@ -259,9 +419,12 @@ impl RelicViewApp {
     fn screenshot_ready(&self) -> bool {
         self.prefs_loaded
             && !self.data.refreshing
-            && self.arsenal.warframes.is_settled()
+            && self.arsenal.is_settled()
             && self.relics.is_settled()
+            && self.wiki.resources.is_settled()
             && self.relics.resurgence_checked()
+            && self.tasks.images.is_idle()
+            && self.recipes_checked
     }
 
     fn save_preferences(&mut self) {
@@ -279,16 +442,16 @@ impl RelicViewApp {
     /// The lists own their "Hide vaulted" checkboxes and "Sort" dropdowns; save them
     /// when they change.
     fn sync_page_preferences(&mut self) {
-        let warframes = &self.arsenal.warframes;
+        let arsenal = self.arsenal.list_settings;
         let relics = &self.relics;
-        let changed = warframes.hide_vaulted != self.prefs.hide_vaulted_warframes
+        let changed = arsenal.hide_vaulted != self.prefs.hide_vaulted_primes
             || relics.hide_vaulted != self.prefs.hide_vaulted_relics
-            || warframes.order != self.prefs.warframe_list_order
+            || arsenal.order != self.prefs.prime_list_order
             || relics.order != self.prefs.relic_list_order;
         if changed {
-            self.prefs.hide_vaulted_warframes = warframes.hide_vaulted;
+            self.prefs.hide_vaulted_primes = arsenal.hide_vaulted;
             self.prefs.hide_vaulted_relics = relics.hide_vaulted;
-            self.prefs.warframe_list_order = warframes.order;
+            self.prefs.prime_list_order = arsenal.order;
             self.prefs.relic_list_order = relics.order;
             self.save_preferences();
         }
@@ -308,7 +471,13 @@ impl RelicViewApp {
             .resizable(false)
             .exact_size(width)
             .frame(frame)
-            .show(ui, |ui| nav::sidebar(ui, self.page, t))
+            .show(ui, |ui| {
+                let history = nav::HistoryButtons {
+                    can_go_back: self.history.can_go_back(),
+                    can_go_forward: self.history.can_go_forward(),
+                };
+                nav::sidebar(ui, self.page, t, history)
+            })
             .inner;
         if action.toggle {
             self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
@@ -316,6 +485,12 @@ impl RelicViewApp {
         }
         if let Some(page) = action.page {
             self.page = page;
+        }
+        if action.back {
+            self.go_back();
+        }
+        if action.forward {
+            self.go_forward();
         }
     }
 
@@ -332,14 +507,23 @@ impl RelicViewApp {
             if let Some(r) = &self.resurgence {
                 ui.separator();
                 let gold = theme::resurgence(ui);
-                ui.label(
+                // The weapons would make the line too long; they're in its tooltip.
+                let weapons = match r.weapons.len() {
+                    0 => String::new(),
+                    1 => " + 1 weapon".to_owned(),
+                    n => format!(" + {n} weapons"),
+                };
+                let line = ui.label(
                     egui::RichText::new(format!(
-                        "Prime Resurgence: {} · until {}",
+                        "Prime Resurgence: {}{weapons} · until {}",
                         r.warframes.join(", "),
                         format::local_time(r.expiry)
                     ))
                     .color(gold),
                 );
+                if !r.weapons.is_empty() {
+                    line.on_hover_text(format!("Weapons: {}", r.weapons.join(", ")));
+                }
             }
             if let Some(e) = &self.error {
                 ui.separator();
@@ -363,12 +547,14 @@ impl eframe::App for RelicViewApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
         theme::apply(ui.ctx(), &self.prefs);
+        sections::apply(ui.ctx(), &self.prefs);
         self.check_resurgence_expiry(ui.ctx());
         let ready = self.screenshot_ready();
         if let Some(job) = &mut self.screenshot {
             job.tick(ui.ctx(), ready);
         }
 
+        self.history_shortcuts(ui);
         self.sidebar(ui);
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
 
@@ -381,15 +567,15 @@ impl eframe::App for RelicViewApp {
         match self.page {
             Page::Arsenal => nav = self.arsenal.show(ui, &self.tasks, chances),
             Page::Relics => {
-                let warframe_names = &self.arsenal.warframes.names;
-                nav = self.relics.show(ui, &self.tasks, warframe_names, chances);
+                let primes = &self.arsenal.kinds;
+                nav = self.relics.show(ui, &self.tasks, primes, chances);
             }
             Page::Search => {
                 let players = &mut chances.squad_size;
                 egui::CentralPanel::default()
                     .show(ui, |ui| self.search.show(ui, &self.tasks, players));
             }
-            Page::Wiki => self.wiki.show(ui, &self.prefs.mission_types),
+            Page::Wiki => nav = self.wiki.show(ui, &self.tasks, &self.prefs.mission_types),
             Page::Settings => {
                 let action = egui::CentralPanel::default()
                     .show(ui, |ui| {
@@ -414,5 +600,8 @@ impl eframe::App for RelicViewApp {
         if let Some(nav) = nav {
             self.navigate(nav);
         }
+        // Remember where this frame ended up, for Back and Forward.
+        self.history
+            .observe(self.location(), self.prefs.history_size);
     }
 }

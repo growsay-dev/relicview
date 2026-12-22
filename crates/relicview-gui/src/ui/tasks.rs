@@ -8,19 +8,22 @@ use std::sync::mpsc::Sender;
 
 use eframe::egui;
 use relicview_core::{
-    DataInfo, Preferences, RefreshOutcome, RelicDetail, RelicService, RelicSummary, Resurgence,
-    SearchResult, WarframePlan, WarframeSummary,
+    DataInfo, Preferences, PrimePlan, PrimeSummary, RefreshOutcome, RelicDetail, RelicService,
+    RelicSummary, ResourceDetail, ResourceSummary, Resurgence, SearchResult,
 };
 use tokio::runtime::Handle;
+
+use super::images::ImageCache;
 
 /// Results of background work, sent back to the UI.
 pub enum Event {
     DataInfo(anyhow::Result<Option<DataInfo>>),
     Refreshed(anyhow::Result<RefreshOutcome>),
-    Warframes(anyhow::Result<Vec<WarframeSummary>>),
+    /// Every Prime warframe and weapon, for the Arsenal tabs.
+    Primes(anyhow::Result<Vec<PrimeSummary>>),
     Plan {
-        warframe: String,
-        result: anyhow::Result<WarframePlan>,
+        prime: String,
+        result: anyhow::Result<PrimePlan>,
     },
     Relics(anyhow::Result<Vec<RelicSummary>>),
     Relic {
@@ -32,6 +35,13 @@ pub enum Event {
     MissionTypes(anyhow::Result<Vec<String>>),
     Search(anyhow::Result<SearchResult>),
     Resurgence(anyhow::Result<Option<Resurgence>>),
+    /// Whether new crafting recipes were downloaded.
+    RecipesRefreshed(anyhow::Result<bool>),
+    Resources(anyhow::Result<Vec<ResourceSummary>>),
+    Resource {
+        resource: String,
+        result: anyhow::Result<Box<ResourceDetail>>,
+    },
 }
 
 #[derive(Clone)]
@@ -40,15 +50,19 @@ pub struct Tasks {
     tx: Sender<Event>,
     ctx: egui::Context,
     service: RelicService,
+    /// Item pictures. Kept here because every page already receives `Tasks`.
+    pub images: ImageCache,
 }
 
 impl Tasks {
     pub fn new(rt: Handle, tx: Sender<Event>, ctx: egui::Context, service: RelicService) -> Self {
+        let images = ImageCache::new(rt.clone(), ctx.clone(), service.clone());
         Self {
             rt,
             tx,
             ctx,
             service,
+            images,
         }
     }
 
@@ -66,19 +80,30 @@ impl Tasks {
         });
     }
 
-    pub fn load_warframes(&self) {
-        self.run(|s| async move { Event::Warframes(s.warframe_summaries().await) });
+    pub fn load_primes(&self) {
+        self.run(|s| async move { Event::Primes(s.prime_summaries().await) });
     }
 
-    pub fn load_plan(&self, warframe: String) {
+    pub fn load_plan(&self, prime: String) {
         self.run(|s| async move {
-            let result = s.warframe_plan(&warframe, None).await;
-            Event::Plan { warframe, result }
+            let result = s.prime_plan(&prime, None).await;
+            Event::Plan { prime, result }
         });
     }
 
     pub fn load_relics(&self) {
         self.run(|s| async move { Event::Relics(s.relics().await) });
+    }
+
+    pub fn load_resources(&self) {
+        self.run(|s| async move { Event::Resources(s.resources().await) });
+    }
+
+    pub fn load_resource(&self, resource: String) {
+        self.run(|s| async move {
+            let result = s.resource_detail(&resource).await.map(Box::new);
+            Event::Resource { resource, result }
+        });
     }
 
     pub fn load_relic(&self, relic: String) {
@@ -102,5 +127,10 @@ impl Tasks {
 
     pub fn refresh(&self, force: bool) {
         self.run(move |s| async move { Event::Refreshed(s.refresh_drop_data(force).await) });
+    }
+
+    /// Download the crafting recipes if they're missing or a week old.
+    pub fn refresh_recipes(&self) {
+        self.run(|s| async move { Event::RecipesRefreshed(s.refresh_recipes().await) });
     }
 }

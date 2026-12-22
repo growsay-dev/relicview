@@ -36,12 +36,20 @@ pub struct GuiArgs {
     pub maximized: bool,
 
     /// Open with this Prime warframe selected, e.g. --warframe Volt.
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", conflicts_with = "weapon")]
     pub warframe: Option<String>,
+
+    /// Open with this Prime weapon selected, e.g. --weapon Braton.
+    #[arg(long, value_name = "NAME")]
+    pub weapon: Option<String>,
 
     /// Open with this relic selected, e.g. --relic "Axi A6".
     #[arg(long, value_name = "NAME")]
     pub relic: Option<String>,
+
+    /// Open the Wiki's Resources tab with this resource selected, e.g. --resource neurodes.
+    #[arg(long, value_name = "NAME")]
+    pub resource: Option<String>,
 }
 
 impl GuiArgs {

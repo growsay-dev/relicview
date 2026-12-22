@@ -1,17 +1,18 @@
 # RelicView
 
-A desktop companion for planning Prime farming in Warframe. Pick a Prime warframe and
-RelicView shows every relic that holds each of its parts, which of those relics you can
-still farm, and the best mission to farm each one.
+A desktop companion for planning Prime farming in Warframe. Pick a Prime warframe or
+weapon and RelicView shows every relic that holds each of its parts, which of those relics
+you can still farm, and the best mission to farm each one.
 
 Runs natively on Windows and Linux (x86_64). It includes a command-line tool for
 quick lookups and scripting.
 
 ## What it does
 
-- **Arsenal → Warframes.** The Arsenal tab groups your gear into sub-tabs; the first,
-  **Warframes**, covers Prime warframes. For each part (Blueprint, Neuroptics, Chassis,
-  Systems) of a Prime warframe, see:
+- **Arsenal.** The Arsenal tab has a sub-tab for each kind of Prime: **Warframes**,
+  **Primary**, **Secondary** and **Melee**. For each part of a Prime (Blueprint,
+  Neuroptics, Chassis and Systems for a warframe; Barrel, Receiver, Stock, Blade, Handle
+  and the like for a weapon), see:
   - every relic containing it, with the part's rarity and drop chance at your chosen
     refinement
   - which relics are vaulted, meaning no current mission drops them
@@ -19,32 +20,60 @@ quick lookups and scripting.
   - the **preferred** mission: the best place among the mission types you like to run
 
   A Prime counts as vaulted when at least one part has no farmable relic. Vaulted
-  Primes are grayed out in the list, and **Hide vaulted** hides them.
+  Primes are grayed out in the list, and **Hide vaulted** hides them. A part a weapon
+  takes more than one of is marked, e.g. **Blade ×2** on Nami Skyla Prime. Which Primes
+  are primary, secondary or melee weapons comes from Digital Extremes' game data,
+  downloaded with the crafting recipes, so the weapon tabs fill in once those are
+  downloaded. Prime sentinels and their weapons, arch-guns, archwings and Kubrow collars
+  aren't covered.
 - **Relic pages.** Browse every relic: everything it can drop with the chance at each
   refinement (Intact, Exceptional, Flawless, Radiant), whether it's vaulted, the ideal
-  and preferred mission, and every mission that drops it. Relics and warframe parts link
+  and preferred mission, and every mission that drops it. Relics and Prime parts link
   to each other's pages.
 - **Prime Resurgence.** Primes and relics in Varzia's current Prime Resurgence rotation
   are shown in gold, stay visible with **Hide vaulted** on, and the
   status bar says what's in the rotation and until when. Resurgence relics are ordinary
   relics (e.g. Axi B10), so their pages show their full contents. A featured Prime's page
-  links the relics Varzia sells for it, and other vaulted Primes show when they were last
-  in Resurgence.
-- **Prime Legends.** Prime warframes permanently unvaulted by Prime Legends (Update 45:
-  Tau), and their relics, are shown in cyan, with a note on their pages. RelicView
-  spots them from the drop data: Prime Legends relics are the ones that drop on Perita,
-  and a Prime Legends warframe has every part in one of them.
-- **Sorting.** The warframe and relic lists have a **Sort** dropdown: **Name**
+  links the relics Varzia sells for it, and other vaulted warframes show when they were
+  last in Resurgence (past rotations are only known by their warframes, so weapons don't
+  show this).
+- **Prime Legends.** Prime warframes and weapons permanently unvaulted by Prime Legends
+  (Update 45: Tau), and their relics, are shown in cyan, with a note on their pages.
+  RelicView spots them from the drop data: Prime Legends relics are the ones that drop on
+  Perita, and a Prime Legends Prime has every part in one of them.
+- **Sorting.** The Arsenal and relic lists have a **Sort** dropdown: **Name**
   (alphabetical, with "Lith A2" before "Lith A10") or **Source** (Prime Legends, then
-  Prime Resurgence, then standard, then vaulted, each alphabetical). Each list remembers
-  its choice.
+  Prime Resurgence, then standard, then vaulted, each alphabetical). The Arsenal tabs
+  share one choice (and one **Hide vaulted**), and the relic list has its own.
+- **Crafting resources.** Each part with a recipe lists what it takes to build (resources
+  and credits). On a warframe, every part has one, and an **All parts** box under its
+  name adds them up. A weapon's only recipe is its Blueprint's; for weapons built from
+  other Primes, like Akbronco Prime from two Bronco Primes, it links to those too. For
+  each resource it shows where to farm it: the planets whose
+  enemies and containers drop it, a suggested mission (overall and among your preferred
+  mission types), and the enemy most likely to drop it. For a planet resource, every
+  mission on its planets drops it, so the suggestion is one of those: a Dark Sector if
+  there is one, since Dark Sectors add to resource drop chance (Survival first, then the
+  biggest bonus), otherwise the mission with the lowest enemy levels (Survival first).
+  For other resources it's the mission reward most likely to give it, counting every
+  stack size. Recipes and mission levels come from Digital Extremes' official game data
+  and are refreshed weekly. There's no data on which enemies spawn in which missions, so
+  planets aren't ranked and enemy drops aren't tied to missions. Click a resource to open
+  its Wiki page.
+- **Resources wiki.** The Wiki's **Resources** tab has a page for every crafting
+  resource: where to farm it (as on Prime parts), its in-game description, the planets
+  it drops on (and how rare it is there), the Dark Sectors on those planets with their
+  resource bonus and enemy levels, every mission reward that gives it (chance per reward,
+  each stack size and its chance, and the average amount per reward, with your preferred
+  mission types in bold), every enemy that drops it, and which Prime warframe and weapon
+  parts need it and how many, with links to those Primes.
 - **Squad drop chances.** Every page with relic chances (Arsenal, Relics, Search) has a
   **Players** dropdown, 1 to 4 (4 by default). Chances are shown for a squad where
   everyone opens the same relic at the same refinement: each player can pick any reward
   revealed in the squad, so the chance is 1 − (1 − p)^players. A 2% Rare becomes about
   7.8% with 4 players. The choice is remembered and shared by all pages.
 - **Refinement.** Next to Players, a **Refinement** dropdown (Intact, Exceptional,
-  Flawless, Radiant; Intact by default) picks the refinement you open relics at. Warframe
+  Flawless, Radiant; Intact by default) picks the refinement you open relics at. Arsenal
   pages show each relic's chance at that refinement and choose the ideal and preferred
   missions with it, since refining makes Commons less likely and Uncommons and Rares more
   likely. Relic pages list all four refinements and highlight the chosen one.
@@ -53,13 +82,24 @@ quick lookups and scripting.
 - **Search.** Look up any relic, item or mission across all drop tables.
 - **Rotation help.** Hover over a mission's rotation (A, B, C or end of mission) to see
   what earns that reward in its mission type, e.g. "Survival, rotation C: at 20 minutes
-  (then 40, and so on)". The **Wiki** tab lists these rules for every mission type that
-  drops relics, with links to the [Warframe wiki](https://wiki.warframe.com/w/Mission_Rewards)
+  (then 40, and so on)". The Wiki's **Mission rotations** tab lists these rules for every
+  mission type that drops relics, with links to the [Warframe wiki](https://wiki.warframe.com/w/Mission_Rewards)
   pages they come from. Where the wiki doesn't say what decides a rotation (some
   Assassination, Skirmish and Circuit tables), RelicView says so rather than guessing.
 - **Theme.** Switch between dark and light mode in Settings, and pick your own Prime
   Resurgence and Prime Legends highlight colors as hex codes (e.g. `#F2C254`), or leave
   them on **Automatic** for a gold and a cyan that suit the theme.
+- **Back and Forward.** Like a web browser, RelicView remembers where you've been: every
+  page, sub-tab and selected Prime, relic or resource. Go back and forward with the
+  arrows at the top of the sidebar, **Alt+←** and **Alt+→**, your mouse's side buttons,
+  or a keyboard's Back and Forward keys. Settings → Layout sets how many places it
+  remembers (50 by default, up to 500).
+- **Layout.** Choose in Settings whether expandable sections (a part's relic list, a
+  relic's "Where to farm") start opened or closed. Open sections show more at a glance;
+  closed ones keep long pages short.
+- **Pictures.** Each Arsenal page shows the warframe's or weapon's picture at the top,
+  and parts and relics have their in-game icons (relic icons match the chosen refinement). The
+  pictures are downloaded the first time they're shown and kept locally.
 - **Works offline.** Drop tables are kept locally and refreshed automatically when
   Digital Extremes publishes new ones. The last Prime Resurgence rotation is cached too,
   and checked again when it ends.
@@ -80,9 +120,12 @@ RelicView **does not interact with Warframe in any way**:
 
 - It never reads, writes or scans game files, logs, memory or network traffic.
 - It doesn't need the game installed, and it doesn't use a Warframe account or login.
-- It only downloads Digital Extremes' public drop tables and the public Prime Resurgence
-  stock, through the community-run [warframestat.us](https://warframestat.us) API
-  (`drops.warframestat.us` and `api.warframestat.us`). It makes no other network
+- It only downloads Digital Extremes' public drop tables, the public Prime Resurgence
+  stock and item pictures, through the community-run [warframestat.us](https://warframestat.us)
+  services (`drops.`, `api.` and `cdn.warframestat.us`, whose pictures are served from
+  the [warframe-items](https://github.com/WFCD/warframe-items) project on GitHub), and
+  crafting recipes from Digital Extremes' own public game data export
+  (`origin.warframe.com` and `content.warframe.com`). It makes no other network
   connections, only over HTTPS, and limits how much data it will accept from them.
 
 ## Getting started
@@ -102,8 +145,8 @@ Download the latest release from the
 The release notes explain the Windows SmartScreen warning and how to check your download
 against `SHA256SUMS`.
 
-Start RelicView from your app menu, or from a terminal to open it straight on a warframe:
-`relicview --warframe volt`.
+Start RelicView from your app menu, or from a terminal to open it straight on a warframe
+or weapon: `relicview --warframe volt` or `relicview --weapon braton`.
 
 On first launch RelicView downloads the drop tables (a few seconds). Then:
 
@@ -123,13 +166,17 @@ relicview-cli warframe volt              # parts, relics, ideal and preferred mi
 relicview-cli warframe volt --refinement radiant --players 1   # override saved choices
 relicview-cli warframe volt --json
 relicview-cli warframes --farmable       # list Prime warframes (omit --farmable to include vaulted)
+relicview-cli weapon "nami skyla"        # the same for a Prime weapon (--json, --players too)
+relicview-cli weapons --kind melee       # list Prime weapons (primary, secondary, melee; all if omitted)
 relicview-cli relic "Axi A6"             # relic contents and where to farm it
 relicview-cli relics --farmable          # list relics (omit --farmable to include vaulted)
 relicview-cli resurgence                 # current Prime Resurgence rotation (--json too)
+relicview-cli resources                  # list crafting resources
+relicview-cli resource neurodes          # where a resource drops and what needs it (--json too)
 relicview-cli relic "Axi A6" --players 1 # chances for one relic opened solo (1-4)
 relicview-cli prefs set survival capture # preferred mission types (prefs show / clear)
 relicview-cli prefs players 4            # default squad size for relic chances
-relicview-cli prefs refinement radiant   # default refinement for warframe plans
+relicview-cli prefs refinement radiant   # default refinement for Arsenal plans
 relicview-cli search "Axi A6"            # search all drop tables
 relicview-cli refresh                    # check for new drop tables
 relicview-cli paths                      # where settings and data are stored
@@ -145,13 +192,17 @@ Settings are layered; later layers override earlier ones:
    - Windows: `%APPDATA%\relicview\config\config.toml`
 3. Environment variables: `RELICVIEW_<SECTION>__<KEY>`, e.g. `RELICVIEW_API__TIMEOUT_SECS=30`
 4. Command-line flags: `--config FILE`, `--set section.key=value`, and for the app
-   `--width`, `--height`, `--x`, `--y`, `--maximized`, `--warframe NAME`, `--relic NAME`
+   `--width`, `--height`, `--x`, `--y`, `--maximized`, `--warframe NAME`, `--weapon NAME`,
+   `--relic NAME`, `--resource NAME`
 
-Your preferences (mission types, sidebar state, Hide vaulted, theme), the downloaded drop tables and the
+Your preferences (mission types, sidebar state, Hide vaulted, theme, layout, history size), the downloaded drop tables and the
 cached Prime Resurgence rotation are stored in a local SQLite database:
 
 - Linux: `~/.local/share/relicview/relicview.db`
 - Windows: `%APPDATA%\relicview\data\relicview.db`
+
+Downloaded pictures are kept next to it, in an `images` folder. Deleting that folder is
+safe: pictures are downloaded again when needed.
 
 ### Window placement
 
@@ -173,12 +224,21 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 inclusion in this project by you, as defined in the Apache-2.0 license, shall be dual
 licensed as above, without any additional terms or conditions.
 
-The drop data RelicView downloads belongs to Digital Extremes and is not covered by
-this license.
+The drop data, crafting recipes and game images RelicView downloads (warframe and
+weapon pictures, part, relic and resource icons) belong to Digital Extremes and are not
+covered by this license. They are not included in this repository or in RelicView's
+releases: the app downloads them when needed.
+
+The list of which planets drop each resource follows the "Resources by planet" table on
+the community [Warframe wiki](https://wiki.warframe.com/w/Resources), and the Dark
+Sector resource bonuses follow its [Dark Sectors](https://wiki.warframe.com/w/Dark_Sector)
+page.
 
 ## Disclaimer
 
 RelicView is an unofficial, fan-made tool. It is not affiliated with, endorsed by,
 sponsored by or approved by Digital Extremes Ltd. Warframe and the Warframe logo are
-registered trademarks of Digital Extremes Ltd. All game content and data belong to
-their respective owners.
+registered trademarks of Digital Extremes Ltd. All game content, data and images belong
+to their respective owners. Game images are shown for identification only, under Digital
+Extremes' [Content Policy](https://www.warframe.com/contentpolicy); RelicView is free and
+non-commercial.

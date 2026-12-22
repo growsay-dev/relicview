@@ -3,7 +3,10 @@
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use relicview_core::rotations;
-use relicview_core::{FarmOption, MissionOption, Refinement};
+use relicview_core::{
+    DarkSectorMission, EnemyLevels, FarmOption, MissionOption, PlanetMission, Refinement,
+    ResourceMission,
+};
 
 /// What it takes to get this rotation's reward in this mission type, for tooltips.
 pub fn rotation_hint(game_mode: &str, rotation: Option<&str>) -> String {
@@ -41,11 +44,44 @@ pub fn percent(p: f64) -> String {
 
 /// "Hepit · Void · Capture" or "Ani · Void · Survival · Rot. C".
 pub fn mission(m: &MissionOption) -> String {
-    let mut s = format!("{} · {} · {}", m.node, m.planet, m.game_mode);
-    if let Some(r) = &m.rotation {
+    place(&m.node, &m.planet, &m.game_mode, m.rotation.as_deref())
+}
+
+/// The same for a mission that rewards a resource.
+pub fn resource_mission(m: &ResourceMission) -> String {
+    place(&m.node, &m.planet, &m.game_mode, m.rotation.as_deref())
+}
+
+/// "Ani · Void · Survival".
+pub fn planet_mission(m: &PlanetMission) -> String {
+    place(&m.node, &m.planet, &m.game_mode, None)
+}
+
+/// "level 20–25", or "level unknown" if DE's export doesn't list the mission.
+pub fn levels(levels: Option<EnemyLevels>) -> String {
+    match levels {
+        Some(l) => format!("level {}–{}", l.min, l.max),
+        None => "level unknown".to_owned(),
+    }
+}
+
+/// "Zabala · Eris Mortem · Dark Sector Survival".
+pub fn dark_sector(d: &DarkSectorMission) -> String {
+    let mode = format!("Dark Sector {}", d.game_mode);
+    place(&d.node, &d.planet, &mode, None)
+}
+
+fn place(node: &str, planet: &str, game_mode: &str, rotation: Option<&str>) -> String {
+    let mut s = format!("{node} · {planet} · {game_mode}");
+    if let Some(r) = rotation {
         s.push_str(&format!(" · Rot. {r}"));
     }
     s
+}
+
+/// A count with thousands separators: 15000 -> "15,000".
+pub fn count(n: u64) -> String {
+    relicview_core::numbers::with_thousands_separators(n)
 }
 
 /// How a farm's "per reward" chance is made up, plus what earns the mission's rotation.

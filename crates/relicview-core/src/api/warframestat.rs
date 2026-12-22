@@ -13,6 +13,9 @@ pub struct WarframeStatClient {
     http: Client,
     base_url: String,
     resurgence_path: String,
+    warframes_path: String,
+    items_path: String,
+    images_base_url: String,
 }
 
 impl WarframeStatClient {
@@ -21,6 +24,9 @@ impl WarframeStatClient {
             http: http::client(cfg.timeout_secs)?,
             base_url: cfg.base_url.trim_end_matches('/').to_owned(),
             resurgence_path: cfg.resurgence_path.clone(),
+            warframes_path: cfg.warframes_path.clone(),
+            items_path: cfg.items_path.clone(),
+            images_base_url: cfg.images_base_url.trim_end_matches('/').to_owned(),
         })
     }
 
@@ -29,6 +35,29 @@ impl WarframeStatClient {
     pub async fn vault_trader(&self) -> Result<String> {
         let url = format!("{}{}", self.base_url, self.resurgence_path);
         http::get_text(&self.http, &url, http::MAX_SMALL_BYTES).await
+    }
+
+    /// Every warframe with its picture names, as raw JSON (about 2 MB; parsed by
+    /// [`crate::images::ItemImages::parse`]).
+    pub async fn warframes_json(&self) -> Result<String> {
+        let url = format!("{}{}", self.base_url, self.warframes_path);
+        http::get_text(&self.http, &url, http::MAX_SMALL_BYTES).await
+    }
+
+    /// Every item's name, category and picture name, as raw JSON (about 1.5 MB).
+    pub async fn items_json(&self) -> Result<String> {
+        let url = format!("{}{}", self.base_url, self.items_path);
+        http::get_text(&self.http, &url, http::MAX_SMALL_BYTES).await
+    }
+
+    /// Download one item picture, e.g. "VoltPrime.png".
+    pub async fn image(&self, name: &str) -> Result<Vec<u8>> {
+        anyhow::ensure!(
+            crate::images::is_safe_image_name(name),
+            "unexpected image name `{name}`"
+        );
+        let url = format!("{}/{name}", self.images_base_url);
+        http::get(&self.http, &url, http::MAX_SMALL_BYTES).await
     }
 
     /// Items whose internal name (`uniqueName`) contains `term`, as raw JSON. Used to find
@@ -82,6 +111,11 @@ mod tests {
             drops_base_url: String::new(),
             download_timeout_secs: 0,
             resurgence_path: String::new(),
+            warframes_path: String::new(),
+            items_path: String::new(),
+            images_base_url: String::new(),
+            public_export_index_url: String::new(),
+            public_export_base_url: String::new(),
         };
         let drops = WarframeStatClient::new(&cfg)?
             .search_drops("Axi A6")

@@ -1,11 +1,11 @@
-//! Sorting the warframe and relic lists: the "Sort" dropdown and the orders it offers.
+//! Sorting the Arsenal and relic lists: the "Sort" dropdown and the orders it offers.
 
 use eframe::egui;
 use relicview_core::ListOrder;
 
 use super::theme::{self, Highlight};
 
-/// Where a warframe or relic comes from. Decides its color, and its place when sorting
+/// Where a Prime or relic comes from. Decides its color, and its place when sorting
 /// by Source (see [`SourceGroup::position_when_sorting`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SourceGroup {

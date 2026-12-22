@@ -1,7 +1,8 @@
 //! Debug builds only: `RELICVIEW_SCREENSHOT=out.ppm` captures the app's own window once
 //! it has finished loading, writes it as a PPM image and quits. Handy for checking layout
 //! without capturing the rest of the desktop. `RELICVIEW_SCREENSHOT_PAGE` (`relics`,
-//! `search`, `wiki` or `settings`) picks the page. `RELICVIEW_SCREENSHOT_SCROLL=x,y,lines`
+//! `search`, `wiki`, `resources`, `primary`, `secondary`, `melee` or `settings`) picks the
+//! page. `RELICVIEW_SCREENSHOT_SCROLL=x,y,lines`
 //! scrolls the mouse wheel over point (x, y) before capturing (positive lines scroll down;
 //! 0 just hovers there).
 

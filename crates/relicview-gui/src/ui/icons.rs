@@ -8,6 +8,10 @@ use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
     Menu,
+    /// "<", for going back.
+    Back,
+    /// ">", for going forward.
+    Forward,
     Warframe,
     Relic,
     Search,
@@ -27,6 +31,16 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             for y in [-0.55, 0.0, 0.55] {
                 painter.line_segment([p(-0.8, y), p(0.8, y)], stroke(0.16));
             }
+        }
+        Icon::Back | Icon::Forward => {
+            // A chevron; Forward is Back mirrored.
+            let side = if icon == Icon::Back { 1.0 } else { -1.0 };
+            let pts = vec![
+                p(0.35 * side, -0.7),
+                p(-0.35 * side, 0.0),
+                p(0.35 * side, 0.7),
+            ];
+            painter.add(Shape::line(pts, stroke(0.2)));
         }
         Icon::Warframe => {
             // A plain angular "W".

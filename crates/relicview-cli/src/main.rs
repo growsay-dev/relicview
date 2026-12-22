@@ -4,11 +4,13 @@
 use std::io::{self, Write};
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use relicview_core::args::ConfigArgs;
+use relicview_core::numbers::with_thousands_separators;
 use relicview_core::{
-    AppDirs, ChanceSettings, DropEntry, FarmOption, MissionOption, Refinement, RefreshOutcome,
-    RelicDetail, RelicService, Source, WarframePlan, logging,
+    AppDirs, ChanceSettings, DarkSectorMission, DropEntry, EnemyLevels, FarmOption, MissionOption,
+    PartRecipe, PlanetMission, PrimeKind, PrimePlan, PrimeSummary, Refinement, RefreshOutcome,
+    RelicDetail, RelicService, ResourceDetail, ResourceMission, ResourceSpot, Source, logging,
 };
 
 #[derive(Debug, Parser)]
@@ -53,21 +55,21 @@ enum Command {
         #[arg(long)]
         farmable: bool,
     },
-    /// Show the relics for a warframe's parts and the best missions for them.
-    Warframe {
-        /// Warframe name, e.g. "Volt" or "Volt Prime" (case-insensitive).
-        name: String,
-        /// Squad size (1-4) for the relic chances; defaults to the saved preference (4).
-        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=4))]
-        players: Option<u8>,
-        /// Refinement the relics are opened at: intact, exceptional, flawless or radiant;
-        /// defaults to the saved preference (intact).
+    /// Show the relics for a warframe's parts and the best missions for them, e.g.
+    /// `warframe volt`.
+    Warframe(PrimeArgs),
+    /// List Prime weapons found in the relic tables, by kind (vaulted ones marked).
+    Weapons {
+        /// Only this kind of weapon.
+        #[arg(long, value_enum)]
+        kind: Option<WeaponKind>,
+        /// Only weapons whose parts can all currently be farmed.
         #[arg(long)]
-        refinement: Option<Refinement>,
-        /// Print JSON instead of text.
-        #[arg(long)]
-        json: bool,
+        farmable: bool,
     },
+    /// Show the relics for a Prime weapon's parts and the best missions for them, e.g.
+    /// `weapon braton`.
+    Weapon(PrimeArgs),
     /// List relics (vaulted ones marked).
     Relics {
         /// Only relics that can currently be farmed.
@@ -81,6 +83,15 @@ enum Command {
         /// refinement is listed, so there's no --refinement here.
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=4))]
         players: Option<u8>,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List every resource RelicView knows about.
+    Resources,
+    /// Show where a resource drops and what needs it, e.g. `resource neurodes`.
+    Resource {
+        name: String,
         /// Print JSON instead of text.
         #[arg(long)]
         json: bool,
@@ -100,6 +111,41 @@ enum Command {
     Paths,
 }
 
+/// Arguments of `warframe` and `weapon`.
+#[derive(Debug, Args)]
+struct PrimeArgs {
+    /// Name, e.g. "Volt" or "Volt Prime" (case-insensitive).
+    name: String,
+    /// Squad size (1-4) for the relic chances; defaults to the saved preference (4).
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=4))]
+    players: Option<u8>,
+    /// Refinement the relics are opened at: intact, exceptional, flawless or radiant;
+    /// defaults to the saved preference (intact).
+    #[arg(long)]
+    refinement: Option<Refinement>,
+    /// Print JSON instead of text.
+    #[arg(long)]
+    json: bool,
+}
+
+/// The `--kind` of `weapons`.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum WeaponKind {
+    Primary,
+    Secondary,
+    Melee,
+}
+
+impl WeaponKind {
+    fn prime_kind(self) -> PrimeKind {
+        match self {
+            WeaponKind::Primary => PrimeKind::Primary,
+            WeaponKind::Secondary => PrimeKind::Secondary,
+            WeaponKind::Melee => PrimeKind::Melee,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum PrefsAction {
     /// Show preferences and the mission types you can pick from.
@@ -113,7 +159,7 @@ enum PrefsAction {
         #[arg(value_parser = clap::value_parser!(u8).range(1..=4))]
         count: u8,
     },
-    /// Set the refinement that warframe plans use, e.g. `prefs refinement radiant`.
+    /// Set the refinement that Arsenal plans (warframes and weapons) use, e.g. `prefs refinement radiant`.
     Refinement { refinement: Refinement },
 }
 
@@ -166,40 +212,46 @@ async fn run() -> Result<()> {
         Command::Warframes { farmable } => {
             let service = open_with_data(&cfg, &dirs).await?;
             let mut out = io::stdout().lock();
-            for w in service.warframe_summaries().await? {
-                if w.vaulted() && farmable {
-                    continue;
+            for w in service.prime_summaries().await? {
+                if w.kind == PrimeKind::Warframe && !(w.vaulted() && farmable) {
+                    print_summary(&mut out, &w)?;
                 }
-                let tag = if w.vaulted() {
-                    format!(
-                        "  (vaulted: {}/{} parts farmable)",
-                        w.farmable_parts, w.total_parts
-                    )
-                } else if w.prime_legends {
-                    "  (Prime Legends)".to_owned()
-                } else {
-                    String::new()
-                };
-                writeln!(out, "{}{tag}", w.name)?;
             }
         }
-        Command::Warframe {
-            name,
-            players,
-            refinement,
-            json,
-        } => {
+        Command::Weapons { kind, farmable } => {
             let service = open_with_data(&cfg, &dirs).await?;
-            let warframe = resolve_warframe(&service, &name).await?;
-            let chances = chance_settings(&service, players, refinement).await?;
-            let plan = service.warframe_plan(&warframe, Some(chances)).await?;
+            // Which Primes are weapons comes with the recipes.
+            refresh_recipes(&service).await;
+            let summaries = service.prime_summaries().await?;
+            let kinds = match kind {
+                Some(kind) => vec![kind.prime_kind()],
+                None => vec![PrimeKind::Primary, PrimeKind::Secondary, PrimeKind::Melee],
+            };
             let mut out = io::stdout().lock();
-            if json {
-                serde_json::to_writer_pretty(&mut out, &plan)?;
-                writeln!(out)?;
-            } else {
-                print_plan(&mut out, &plan)?;
+            for (n, kind) in kinds.iter().enumerate() {
+                if kinds.len() > 1 {
+                    let blank_line = if n == 0 { "" } else { "\n" };
+                    writeln!(out, "{blank_line}== {}", kind_heading(*kind))?;
+                }
+                for w in summaries.iter().filter(|w| w.kind == *kind) {
+                    if !(w.vaulted() && farmable) {
+                        print_summary(&mut out, w)?;
+                    }
+                }
             }
+        }
+        Command::Warframe(args) => {
+            let service = open_with_data(&cfg, &dirs).await?;
+            let is_warframe = |kind: PrimeKind| kind == PrimeKind::Warframe;
+            let warframe = resolve_prime(&service, &args.name, is_warframe, "warframes").await?;
+            show_plan(&service, &warframe, &args).await?;
+        }
+        Command::Weapon(args) => {
+            let service = open_with_data(&cfg, &dirs).await?;
+            refresh_recipes(&service).await;
+            let is_weapon = |kind: PrimeKind| kind != PrimeKind::Warframe;
+            let weapon = resolve_prime(&service, &args.name, is_weapon, "weapons").await?;
+            show_plan(&service, &weapon, &args).await?;
         }
         Command::Relics { farmable } => {
             let service = open_with_data(&cfg, &dirs).await?;
@@ -229,6 +281,32 @@ async fn run() -> Result<()> {
                 print_relic(&mut out, &detail)?;
             }
         }
+        Command::Resources => {
+            let service = open_with_data(&cfg, &dirs).await?;
+            refresh_recipes(&service).await;
+            let mut out = io::stdout().lock();
+            for r in service.resources().await? {
+                let tag = match r.used_in {
+                    0 => String::new(),
+                    1 => "  (used in 1 Prime part)".to_owned(),
+                    n => format!("  (used in {n} Prime parts)"),
+                };
+                writeln!(out, "{}{tag}", r.name)?;
+            }
+        }
+        Command::Resource { name, json } => {
+            let service = open_with_data(&cfg, &dirs).await?;
+            refresh_recipes(&service).await;
+            let resource = resolve_resource(&service, &name).await?;
+            let detail = service.resource_detail(&resource).await?;
+            let mut out = io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut out, &detail)?;
+                writeln!(out)?;
+            } else {
+                print_resource(&mut out, &detail)?;
+            }
+        }
         Command::Resurgence { json } => {
             let service = open_with_data(&cfg, &dirs).await?;
             let current = service.resurgence().await?;
@@ -252,6 +330,7 @@ async fn run() -> Result<()> {
                         r.location
                     )?;
                     writeln!(out, "warframes: {}", r.warframes.join(", "))?;
+                    writeln!(out, "weapons:   {}", join_or_none(&r.weapons))?;
                     let relics = if r.relics.is_empty() {
                         "(couldn't look up their names)".to_owned()
                     } else {
@@ -354,21 +433,159 @@ async fn open_with_data(cfg: &relicview_core::AppConfig, dirs: &AppDirs) -> Resu
     if service.data_info().await?.is_none() {
         eprintln!("downloading drop data (first run)...");
         service.refresh_drop_data(false).await?;
+    } else if !service.import_is_current().await? {
+        // This version of RelicView stores more from the drop data than the one that
+        // imported it. Without a connection, carry on with what's there.
+        eprintln!("updating the drop data for this version of RelicView...");
+        if let Err(e) = service.refresh_drop_data(false).await {
+            eprintln!("warning: couldn't update the drop data: {e:#}");
+        }
     }
     Ok(service)
 }
 
-async fn resolve_warframe(service: &RelicService, name: &str) -> Result<String> {
+/// One line of `warframes` or `weapons`: the name, and whether it's vaulted or in Prime
+/// Legends.
+fn print_summary(out: &mut impl Write, w: &PrimeSummary) -> io::Result<()> {
+    let tag = if w.vaulted() {
+        format!(
+            "  (vaulted: {}/{} parts farmable)",
+            w.farmable_parts, w.total_parts
+        )
+    } else if w.prime_legends {
+        "  (Prime Legends)".to_owned()
+    } else {
+        String::new()
+    };
+    writeln!(out, "{}{tag}", w.name)
+}
+
+fn kind_heading(kind: PrimeKind) -> &'static str {
+    match kind {
+        PrimeKind::Warframe => "Warframes",
+        PrimeKind::Primary => "Primary",
+        PrimeKind::Secondary => "Secondary",
+        PrimeKind::Melee => "Melee",
+    }
+}
+
+/// Find a Prime by name, ignoring case and " Prime" ("volt" -> "Volt Prime"), among the
+/// kinds `wanted_kind` accepts. `list_command` is the command that lists them, for the
+/// error message.
+async fn resolve_prime(
+    service: &RelicService,
+    name: &str,
+    wanted_kind: impl Fn(PrimeKind) -> bool,
+    list_command: &str,
+) -> Result<String> {
     let wanted = name.trim().to_lowercase();
     let wanted = wanted.strip_suffix(" prime").unwrap_or(&wanted).to_owned();
     service
-        .warframes()
+        .primes()
         .await?
         .into_iter()
-        .find(|w| w.to_lowercase().strip_suffix(" prime") == Some(wanted.as_str()))
+        .filter(|(_, kind)| wanted_kind(*kind))
+        .map(|(prime, _)| prime)
+        .find(|p| p.to_lowercase().strip_suffix(" prime") == Some(wanted.as_str()))
         .ok_or_else(|| {
-            anyhow::anyhow!("no Prime warframe named `{name}`; see `relicview-cli warframes`")
+            anyhow::anyhow!("no Prime named `{name}`; see `relicview-cli {list_command}`")
         })
+}
+
+/// Print (or write as JSON) the farming plan of `prime`, for `warframe` and `weapon`.
+async fn show_plan(service: &RelicService, prime: &str, args: &PrimeArgs) -> Result<()> {
+    let chances = chance_settings(service, args.players, args.refinement).await?;
+    refresh_recipes(service).await;
+    let plan = service.prime_plan(prime, Some(chances)).await?;
+    let mut out = io::stdout().lock();
+    if args.json {
+        serde_json::to_writer_pretty(&mut out, &plan)?;
+        writeln!(out)?;
+    } else {
+        print_plan(&mut out, &plan)?;
+    }
+    Ok(())
+}
+
+/// Get the crafting recipes if they're missing or a week old. Everything still works
+/// without them, so a failure is only a warning.
+async fn refresh_recipes(service: &RelicService) {
+    if let Err(e) = service.refresh_recipes().await {
+        eprintln!("warning: couldn't download crafting recipes: {e:#}");
+    }
+}
+
+/// Find a resource by name, ignoring case ("neurodes" -> "Neurodes").
+async fn resolve_resource(service: &RelicService, name: &str) -> Result<String> {
+    let wanted = name.trim().to_lowercase();
+    service
+        .resources()
+        .await?
+        .into_iter()
+        .map(|r| r.name)
+        .find(|n| n.to_lowercase() == wanted)
+        .ok_or_else(|| {
+            anyhow::anyhow!("no resource named `{name}` (see `relicview-cli resources`)")
+        })
+}
+
+fn print_resource(out: &mut impl Write, d: &ResourceDetail) -> io::Result<()> {
+    writeln!(out, "{}", d.name)?;
+    if let Some(description) = &d.description {
+        writeln!(out, "{description}")?;
+    }
+    if let Some(rarity) = &d.planet_rarity {
+        writeln!(out, "\n{rarity} planet resource: {}", d.planets.join(", "))?;
+    }
+    if let Some(spot) = &d.suggested {
+        writeln!(out, "\nsuggested: {}", describe_resource_spot(spot))?;
+    }
+    if let Some(spot) = &d.preferred {
+        writeln!(out, "preferred: {}", describe_resource_spot(spot))?;
+    }
+    if !d.dark_sectors.is_empty() {
+        writeln!(out, "\ndark sectors on those planets (suggested first):")?;
+        for dark_sector in &d.dark_sectors {
+            writeln!(out, "  {}", describe_dark_sector(dark_sector))?;
+        }
+    }
+    if !d.used_in.is_empty() {
+        writeln!(out, "\nused in:")?;
+        for u in &d.used_in {
+            writeln!(
+                out,
+                "  {} {} {}",
+                with_thousands_separators(u.count),
+                u.prime,
+                u.part
+            )?;
+        }
+    }
+    writeln!(
+        out,
+        "\nmission rewards, highest chance first ({}):",
+        d.missions.len()
+    )?;
+    for drop in &d.missions {
+        let stacks: Vec<String> = drop
+            .stacks
+            .iter()
+            .map(|s| format!("{}× {:.2}%", s.amount, s.chance))
+            .collect();
+        writeln!(
+            out,
+            "  {:>6.2}%  {}  [{}; {:.2} per reward]",
+            drop.mission.chance,
+            describe_resource_place(&drop.mission),
+            stacks.join(", "),
+            drop.expected_amount
+        )?;
+    }
+    writeln!(out, "\nenemies ({}):", d.enemies.len())?;
+    for e in &d.enemies {
+        writeln!(out, "  {:>6.2}%  {}", e.chance, e.enemy)?;
+    }
+    Ok(())
 }
 
 async fn resolve_relic(service: &RelicService, name: &str) -> Result<String> {
@@ -485,8 +702,8 @@ fn squad_note(players: u8) -> String {
     }
 }
 
-fn print_plan(out: &mut impl Write, plan: &WarframePlan) -> io::Result<()> {
-    writeln!(out, "{}", plan.warframe)?;
+fn print_plan(out: &mut impl Write, plan: &PrimePlan) -> io::Result<()> {
+    writeln!(out, "{}", plan.name)?;
     writeln!(
         out,
         "{}, at {}",
@@ -498,8 +715,20 @@ fn print_plan(out: &mut impl Write, plan: &WarframePlan) -> io::Result<()> {
         "preferred mission types: {}",
         join_or_none(&plan.preferred_types)
     )?;
+    // A weapon's only recipe is its blueprint's, so the total would just repeat it.
+    let parts_with_recipes = plan.parts.iter().filter(|p| p.recipe.is_some()).count();
+    if let Some(total) = &plan.total_recipe
+        && parts_with_recipes > 1
+    {
+        writeln!(out, "\n== All parts")?;
+        print_recipe(out, total)?;
+    }
     for part in &plan.parts {
-        writeln!(out, "\n== {}", part.part)?;
+        if part.needed > 1 {
+            writeln!(out, "\n== {} (needs {})", part.part, part.needed)?;
+        } else {
+            writeln!(out, "\n== {}", part.part)?;
+        }
         match &part.ideal {
             Some(f) => writeln!(out, "  ideal:     {}", describe_farm(f))?,
             None => writeln!(out, "  ideal:     (all relics vaulted)")?,
@@ -527,8 +756,112 @@ fn print_plan(out: &mut impl Write, plan: &WarframePlan) -> io::Result<()> {
                 r.relic, r.rarity, r.chance
             )?;
         }
+        if let Some(recipe) = &part.recipe {
+            print_recipe(out, recipe)?;
+        }
     }
     Ok(())
+}
+
+fn print_recipe(out: &mut impl Write, recipe: &PartRecipe) -> io::Result<()> {
+    writeln!(
+        out,
+        "  crafting: {} credits",
+        with_thousands_separators(recipe.credits)
+    )?;
+    for need in &recipe.resources {
+        writeln!(
+            out,
+            "    {} {}",
+            with_thousands_separators(need.count),
+            need.name
+        )?;
+        if !need.planets.is_empty() {
+            writeln!(out, "      planets:   {}", need.planets.join(", "))?;
+        }
+        if let Some(spot) = &need.suggested {
+            writeln!(out, "      suggested: {}", describe_resource_spot(spot))?;
+        }
+        if let Some(spot) = &need.preferred {
+            writeln!(out, "      preferred: {}", describe_resource_spot(spot))?;
+        }
+        if let Some(e) = &need.enemy {
+            writeln!(
+                out,
+                "      enemy:     {} ({:.2}% per kill)",
+                e.enemy, e.chance
+            )?;
+        }
+    }
+    for prime in &recipe.other_primes {
+        writeln!(
+            out,
+            "    {} {} (built from its own relics, see `relicview-cli weapon`)",
+            prime.count, prime.name
+        )?;
+    }
+    Ok(())
+}
+
+/// "Zabala (Eris Mortem) Dark Sector Survival: +30% resource drop chance", or a mission
+/// reward as in [`describe_resource_mission`].
+fn describe_resource_spot(spot: &ResourceSpot) -> String {
+    match spot {
+        ResourceSpot::DarkSector(d) => describe_dark_sector(d),
+        ResourceSpot::Planet(m) => describe_planet_mission(m),
+        ResourceSpot::Reward(m) => describe_resource_mission(m),
+    }
+}
+
+/// "Ani (Void) Survival: enemy level 20-25".
+fn describe_planet_mission(m: &PlanetMission) -> String {
+    format!(
+        "{} ({}) {}: {}",
+        m.node,
+        m.planet,
+        m.game_mode,
+        describe_levels(m.levels)
+    )
+}
+
+/// "enemy level 20-25".
+fn describe_levels(levels: Option<EnemyLevels>) -> String {
+    match levels {
+        Some(l) => format!("enemy level {}-{}", l.min, l.max),
+        None => "enemy level unknown".to_owned(),
+    }
+}
+
+/// "Zabala (Eris Mortem) Dark Sector Survival: +30% resource drop chance, enemy level
+/// 35-45".
+fn describe_dark_sector(d: &DarkSectorMission) -> String {
+    format!(
+        "{} ({}) Dark Sector {}: +{}% resource drop chance, {}",
+        d.node,
+        d.planet,
+        d.game_mode,
+        d.resource_bonus,
+        describe_levels(d.levels)
+    )
+}
+
+/// "Marduk (Caches) (Void) Caches, rotation B: 15.18% per reward".
+fn describe_resource_mission(m: &ResourceMission) -> String {
+    format!(
+        "{}: {:.2}% per reward",
+        describe_resource_place(m),
+        m.chance
+    )
+}
+
+/// "Marduk (Caches) (Void) Caches, rotation B".
+fn describe_resource_place(m: &ResourceMission) -> String {
+    let rotation = m
+        .rotation
+        .as_deref()
+        .map(|r| format!(", rotation {r}"))
+        .unwrap_or_default();
+    format!("{} ({}) {}{rotation}", m.node, m.planet, m.game_mode)
 }
 
 fn print_table(out: &mut impl Write, drops: &[DropEntry]) -> io::Result<()> {

@@ -1,6 +1,9 @@
 //! Local SQLite storage. The pool is cheap to clone and safe to share across tasks.
 
 use std::collections::HashSet;
+
+use crate::railjack::{RAILJACK_GAME_MODE, RailjackNodes};
+use crate::resources::{EnemyRow, RewardRow};
 use std::path::Path;
 use std::str::FromStr;
 
@@ -132,6 +135,7 @@ impl Database {
             "DELETE FROM missions",
             "DELETE FROM relic_rewards",
             "DELETE FROM relics",
+            "DELETE FROM enemy_resource_drops",
         ] {
             sqlx::query(sql).execute(&mut *tx).await?;
         }
@@ -189,6 +193,17 @@ impl Database {
             }
         }
 
+        for d in &data.enemy_resources {
+            sqlx::query(
+                "INSERT INTO enemy_resource_drops (enemy, resource, chance) VALUES (?, ?, ?)",
+            )
+            .bind(&d.enemy)
+            .bind(&d.resource)
+            .bind(d.chance)
+            .execute(&mut *tx)
+            .await?;
+        }
+
         if let Some(info) = &data.info {
             sqlx::query("INSERT OR REPLACE INTO meta (key, value) VALUES ('data_info', ?)")
                 .bind(serde_json::to_string(info)?)
@@ -243,6 +258,30 @@ impl Database {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(|(s,)| s).collect())
+    }
+
+    /// The Railjack nodes of the imported drop tables (see [`RailjackNodes`]).
+    pub async fn railjack_nodes(&self) -> Result<RailjackNodes> {
+        let nodes: Vec<String> =
+            sqlx::query_scalar("SELECT node FROM missions WHERE game_mode = ?")
+                .bind(RAILJACK_GAME_MODE)
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(RailjackNodes::from_missions(
+            nodes.iter().map(|node| (node.as_str(), RAILJACK_GAME_MODE)),
+        ))
+    }
+
+    /// Every star chart mission as (planet, node, mission type), e.g. ("Void", "Ani",
+    /// "Survival"). Event and Conclave (player-versus-player) missions are left out.
+    pub async fn star_chart_missions(&self) -> Result<Vec<(String, String, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT planet, node, game_mode FROM missions
+             WHERE is_event = 0 AND game_mode <> 'Conclave'
+             ORDER BY planet, node",
+        )
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     /// Relics that a non-event mission on `planet` drops, e.g. "Lith V20 Relic".
@@ -309,6 +348,73 @@ impl Database {
     }
 
     /// Mission types (game modes) of non-event missions that drop at least one relic.
+    /// Mission rewards that may be one of `resources`, in any stack size ("Neurodes",
+    /// "2X Neurodes"). Event and Conclave (player-versus-player) missions are left out.
+    /// May include a few other items; [`crate::resources::farm`] picks the right ones.
+    pub async fn resource_rewards(&self, resources: &[String]) -> Result<Vec<RewardRow>> {
+        let rows: Vec<(String, String, String, String, Option<String>, f64)> = sqlx::query_as(
+            "SELECT mr.item, m.planet, m.node, m.game_mode, mr.rotation, mr.chance
+             FROM mission_rewards mr JOIN missions m ON m.id = mr.mission_id
+             WHERE m.is_event = 0 AND m.game_mode <> 'Conclave'
+               AND (mr.item IN (SELECT value FROM json_each(?1))
+                    -- '2X Neurodes': the name after the count
+                    OR substr(mr.item, instr(mr.item, 'X ') + 2)
+                       IN (SELECT value FROM json_each(?1)))",
+        )
+        .bind(serde_json::to_string(resources)?)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(item, planet, node, game_mode, rotation, chance)| RewardRow {
+                    item,
+                    planet,
+                    node,
+                    game_mode,
+                    rotation,
+                    chance,
+                },
+            )
+            .collect())
+    }
+
+    /// Enemies that drop one of `resources` themselves.
+    pub async fn enemy_resource_drops(&self, resources: &[String]) -> Result<Vec<EnemyRow>> {
+        let rows: Vec<(String, String, f64)> = sqlx::query_as(
+            "SELECT enemy, resource, chance FROM enemy_resource_drops
+             WHERE resource IN (SELECT value FROM json_each(?))",
+        )
+        .bind(serde_json::to_string(resources)?)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(enemy, item, chance)| EnemyRow {
+                enemy,
+                item,
+                chance,
+            })
+            .collect())
+    }
+
+    /// Every resource an enemy drops, by name.
+    pub async fn enemy_resource_names(&self) -> Result<Vec<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT DISTINCT resource FROM enemy_resource_drops ORDER BY 1")
+                .fetch_all(&self.pool)
+                .await?,
+        )
+    }
+
+    /// Every item a relic can contain, e.g. "Volt Prime Neuroptics Blueprint".
+    pub async fn relic_reward_items(&self) -> Result<HashSet<String>> {
+        let items: Vec<String> = sqlx::query_scalar("SELECT DISTINCT item FROM relic_rewards")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(items.into_iter().collect())
+    }
+
     pub async fn relic_mission_types(&self) -> Result<Vec<String>> {
         let rows: Vec<(String,)> = sqlx::query_as(
             "SELECT DISTINCT m.game_mode FROM missions m
@@ -410,6 +516,11 @@ mod tests {
                     chance: 2.0,
                 }],
             }],
+            enemy_resources: vec![EnemyResourceDrop {
+                enemy: "Raptor".into(),
+                resource: "Neural Sensors".into(),
+                chance: 50.0,
+            }],
         };
         db.replace_drop_data(&data).await?;
         db.replace_drop_data(&data).await?; // replacing again must not duplicate
@@ -424,6 +535,13 @@ mod tests {
         assert_eq!(sources.len(), 1, "event missions are excluded");
         assert_eq!(sources[0].node, "Hepit");
         assert_eq!(db.relic_mission_types().await?, vec!["Capture".to_string()]);
+        let enemies = db.enemy_resource_drops(&["Neural Sensors".into()]).await?;
+        assert_eq!(
+            enemies.len(),
+            1,
+            "replacing again must not duplicate enemy drops"
+        );
+        assert_eq!(enemies[0].enemy, "Raptor");
         Ok(())
     }
 

@@ -1,5 +1,6 @@
-//! Works out how to farm a warframe's parts: which relics hold each part and the best
-//! mission for each relic. Pure functions over rows from the database, so it's easy to test.
+//! Works out how to farm a Prime's parts (a warframe's or a weapon's): which relics hold
+//! each part and the best mission for each relic. Pure functions over rows from the
+//! database, so it's easy to test.
 //!
 //! Scoring is "chance per mission reward": for a relic, the chance one reward is that
 //! relic; for a part, that times the chance of the part when opening the relic Intact.
@@ -10,21 +11,52 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::db::{RelicRewardRow, RelicSourceRow};
 use crate::models::{
-    FarmOption, MissionOption, PartPlan, Preferences, Refinement, RelicDetail, RelicItem,
-    RelicOption, RelicSummary, WarframePlan, WarframeSummary,
+    FarmOption, MissionOption, PartPlan, Preferences, PrimeKind, PrimePlan, PrimeSummary,
+    Refinement, RelicDetail, RelicItem, RelicOption, RelicSummary,
 };
 use crate::squad::chance_for_squad;
 
-/// Part suffixes after "<Name> Prime ", in display order.
-pub const WARFRAME_PARTS: &[&str] = &[
+/// Part names after "<Name> Prime ", in the order a Prime's parts are shown. Parts that
+/// aren't listed come after these, alphabetically.
+pub const PART_ORDER: &[&str] = &[
     "Blueprint",
+    // Warframes
     "Neuroptics Blueprint",
     "Neuroptics",
     "Chassis Blueprint",
     "Chassis",
     "Systems Blueprint",
     "Systems",
+    // Guns and bows
+    "Barrel",
+    "Receiver",
+    "Stock",
+    "Link",
+    "Grip",
+    "String",
+    "Upper Limb",
+    "Lower Limb",
+    "Pouch",
+    "Stars",
+    // Melee weapons
+    "Blade",
+    "Blades",
+    "Head",
+    "Disc",
+    "Handle",
+    "Hilt",
+    "Guard",
+    "Gauntlet",
+    "Boot",
+    "Chain",
+    "Ornament",
 ];
+
+/// Sort key that puts parts in [`PART_ORDER`].
+pub fn part_order_key(part: &str) -> (usize, &str) {
+    let position = PART_ORDER.iter().position(|p| *p == part);
+    (position.unwrap_or(PART_ORDER.len()), part)
+}
 
 /// "Volt Prime Neuroptics Blueprint" -> Some("Volt Prime") if it's a warframe part name.
 /// Warframes are recognized by having a Neuroptics part (weapons and archwings don't).
@@ -33,34 +65,42 @@ pub fn warframe_from_neuroptics(item: &str) -> Option<String> {
     Some(format!("{name} Prime"))
 }
 
-/// "Volt Prime Chassis Blueprint" with warframe "Volt Prime" -> Some("Chassis Blueprint").
-pub fn part_label<'a>(warframe: &str, item: &'a str) -> Option<&'a str> {
-    let rest = item.strip_prefix(warframe)?.strip_prefix(' ')?;
-    WARFRAME_PARTS.contains(&rest).then_some(rest)
+/// "Braton Prime Barrel" -> Some("Braton Prime"): the Prime that an item from a relic is
+/// a part of. `None` for items that aren't parts, like "Forma Blueprint".
+pub fn prime_of_part(item: &str) -> Option<String> {
+    let (name, part) = item.split_once(" Prime ")?;
+    (!part.is_empty()).then(|| format!("{name} Prime"))
+}
+
+/// "Volt Prime Chassis Blueprint" with Prime "Volt Prime" -> Some("Chassis Blueprint").
+pub fn part_label<'a>(prime: &str, item: &'a str) -> Option<&'a str> {
+    let rest = item.strip_prefix(prime)?.strip_prefix(' ')?;
+    (!rest.is_empty()).then_some(rest)
 }
 
 /// Where Prime Legends relics drop. Prime Legends (Update 45: Tau) permanently unvaults
-/// a group of Prime warframes, and their relics come from this planet's drop tables
-/// (<https://wiki.warframe.com/w/Prime_Legends>). No API lists the group, so a warframe
-/// counts as Prime Legends when every part has a relic that drops here. In the December
-/// 2026 data that's exactly the ten Legends warframes (Ash, Ember, Frost, Loki, Mag,
-/// Mesa, Nova, Nyx, Rhino and Volt).
+/// a group of Prime warframes and their weapons, and their relics come from this
+/// planet's drop tables (<https://wiki.warframe.com/w/Prime_Legends>). No API lists the
+/// group, so a Prime counts as Prime Legends when every part has a relic that drops here.
+/// In the December 2026 data that's exactly the ten Legends warframes (Ash, Ember, Frost,
+/// Loki, Mag, Mesa, Nova, Nyx, Rhino and Volt), the 16 primary, secondary and melee
+/// weapons the wiki lists with them, and Bronco Prime, whose relics drop there too.
 pub const PRIME_LEGENDS_PLANET: &str = "Perita";
 
-/// Status of each warframe in `warframes`: farmable vs total parts, and Prime Legends.
+/// Status of each Prime in `primes`: farmable vs total parts, and Prime Legends.
 ///
 /// - `rows` are relic contents (any refinement).
 /// - `vaulted_relics` holds relics no current mission drops.
 /// - `prime_legends_relics` holds relics that drop on [`PRIME_LEGENDS_PLANET`].
-pub fn warframe_summaries(
-    warframes: &[String],
+pub fn prime_summaries(
+    primes: &BTreeMap<String, PrimeKind>,
     rows: &[RelicRewardRow],
     vaulted_relics: &HashSet<String>,
     prime_legends_relics: &HashSet<String>,
-) -> Vec<WarframeSummary> {
-    warframes
+) -> Vec<PrimeSummary> {
+    primes
         .iter()
-        .map(|w| {
+        .map(|(w, &kind)| {
             let mut parts: BTreeSet<&str> = BTreeSet::new();
             let mut farmable: BTreeSet<&str> = BTreeSet::new();
             let mut farmable_on_legends_planet: BTreeSet<&str> = BTreeSet::new();
@@ -76,8 +116,9 @@ pub fn warframe_summaries(
                     farmable_on_legends_planet.insert(part);
                 }
             }
-            WarframeSummary {
+            PrimeSummary {
                 name: w.clone(),
+                kind,
                 farmable_parts: farmable.len(),
                 total_parts: parts.len(),
                 prime_legends: !parts.is_empty() && farmable_on_legends_planet == parts,
@@ -86,10 +127,13 @@ pub fn warframe_summaries(
         .collect()
 }
 
-/// If `item` is a part of one of `warframes` (e.g. "Volt Prime Chassis Blueprint"),
-/// return that warframe.
-pub fn warframe_for_part<'a>(item: &str, warframes: &'a [String]) -> Option<&'a String> {
-    warframes.iter().find(|w| part_label(w, item).is_some())
+/// If `item` is a part of one of `primes` (e.g. "Volt Prime Chassis Blueprint"), return
+/// that Prime.
+pub fn prime_for_part<'a>(
+    item: &str,
+    primes: impl IntoIterator<Item = &'a String>,
+) -> Option<&'a String> {
+    primes.into_iter().find(|p| part_label(p, item).is_some())
 }
 
 const TIERS: [&str; 6] = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Vanguard"];
@@ -177,7 +221,7 @@ pub fn relic_detail(
     }
 }
 
-fn rotation_rank(rotation: Option<&str>) -> u8 {
+pub(crate) fn rotation_rank(rotation: Option<&str>) -> u8 {
     match rotation {
         None => 0,
         Some("A") => 1,
@@ -223,11 +267,12 @@ fn best_farm(
 }
 
 pub fn build(
-    warframe: &str,
+    prime: &str,
+    kind: PrimeKind,
     relic_rows: &[RelicRewardRow],
     sources: &[RelicSourceRow],
     prefs: &Preferences,
-) -> WarframePlan {
+) -> PrimePlan {
     // relic name -> every mission that drops it
     let mut by_relic: BTreeMap<&str, Vec<MissionOption>> = BTreeMap::new();
     for s in sources {
@@ -254,7 +299,7 @@ pub fn build(
     let mut parts: Vec<PartPlan> = by_item
         .into_iter()
         .filter_map(|(item, relics)| {
-            let part = part_label(warframe, item)?.to_owned();
+            let part = part_label(prime, item)?.to_owned();
             let mut options: Vec<RelicOption> = relics
                 .into_iter()
                 .map(|(relic, row)| {
@@ -288,15 +333,21 @@ pub fn build(
                 ideal: best_farm(&options, |r| r.ideal.as_ref()),
                 preferred: best_farm(&options, |r| r.preferred.as_ref()),
                 part,
+                // The recipes say if it takes more than one; the service adds that.
+                needed: 1,
                 relics: options,
+                recipe: None, // added by the service, which has the recipes
             })
         })
         .collect();
-    parts.sort_by_key(|p| WARFRAME_PARTS.iter().position(|s| *s == p.part));
+    parts.sort_by(|a, b| part_order_key(&a.part).cmp(&part_order_key(&b.part)));
 
-    WarframePlan {
-        warframe: warframe.to_owned(),
+    PrimePlan {
+        name: prime.to_owned(),
+        kind,
         parts,
+        // Added with the recipes, by the service.
+        total_recipe: None,
         preferred_types: prefs.mission_types.iter().cloned().collect(),
         chances: prefs.chances,
     }
@@ -351,7 +402,24 @@ mod tests {
             part_label("Volt Prime", "Volt Prime Chassis Blueprint"),
             Some("Chassis Blueprint")
         );
-        assert_eq!(part_label("Mag Prime", "Mag Prime Barrel"), None);
+        assert_eq!(
+            part_label("Braton Prime", "Braton Prime Barrel"),
+            Some("Barrel")
+        );
+        assert_eq!(part_label("Bronco Prime", "Akbronco Prime Link"), None);
+        assert_eq!(part_label("Volt Prime", "Volt Prime"), None);
+        assert_eq!(
+            prime_of_part("Silva & Aegis Prime Guard").as_deref(),
+            Some("Silva & Aegis Prime")
+        );
+        assert_eq!(prime_of_part("Forma Blueprint"), None);
+    }
+
+    #[test]
+    fn parts_are_shown_in_a_fixed_order() {
+        let mut parts = vec!["Stock", "Blueprint", "Zzz", "Barrel", "Receiver"];
+        parts.sort_by_key(|p| part_order_key(p));
+        assert_eq!(parts, ["Blueprint", "Barrel", "Receiver", "Stock", "Zzz"]);
     }
 
     #[test]
@@ -391,7 +459,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let plan = build("Volt Prime", &rows, &sources, &prefs);
+        let plan = build("Volt Prime", PrimeKind::Warframe, &rows, &sources, &prefs);
 
         let parts: Vec<_> = plan.parts.iter().map(|p| p.part.as_str()).collect();
         assert_eq!(parts, ["Neuroptics Blueprint", "Systems Blueprint"]);
@@ -425,7 +493,7 @@ mod tests {
             },
             ..prefs.clone()
         };
-        let plan = build("Volt Prime", &rows, &sources, &radiant);
+        let plan = build("Volt Prime", PrimeKind::Warframe, &rows, &sources, &radiant);
         let lith = &plan.parts[0].relics[0];
         assert_eq!((lith.relic.as_str(), lith.chance), ("Lith V1 Relic", 10.0));
         assert_eq!(plan.chances.refinement, Refinement::Radiant);
@@ -499,12 +567,12 @@ mod tests {
         assert_eq!(d.preferred.unwrap().node, "Hepit");
         assert_eq!(d.sources.len(), 2);
 
-        let warframes = vec!["Volt Prime".to_string()];
+        let primes = vec!["Volt Prime".to_string()];
         assert_eq!(
-            warframe_for_part("Volt Prime Blueprint", &warframes),
-            Some(&warframes[0])
+            prime_for_part("Volt Prime Blueprint", &primes),
+            Some(&primes[0])
         );
-        assert_eq!(warframe_for_part("Forma Blueprint", &warframes), None);
+        assert_eq!(prime_for_part("Forma Blueprint", &primes), None);
     }
 
     #[test]
@@ -533,8 +601,11 @@ mod tests {
             ),
         ];
         let vaulted: HashSet<String> = ["Axi V2 Relic".to_string()].into();
-        let names = vec!["Mag Prime".to_string(), "Volt Prime".to_string()];
-        let s = warframe_summaries(&names, &rows, &vaulted, &HashSet::new());
+        let names = BTreeMap::from([
+            ("Mag Prime".to_string(), PrimeKind::Warframe),
+            ("Volt Prime".to_string(), PrimeKind::Warframe),
+        ]);
+        let s = prime_summaries(&names, &rows, &vaulted, &HashSet::new());
         assert_eq!(
             (s[0].farmable_parts, s[0].total_parts, s[0].vaulted()),
             (1, 1, false)
@@ -565,7 +636,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let plan = build("Volt Prime", &rows, &sources, &solo);
+        let plan = build("Volt Prime", PrimeKind::Warframe, &rows, &sources, &solo);
         let p = &plan.parts[0];
         assert_eq!(p.ideal.as_ref().unwrap().mission.node, "Fast");
         assert!(p.preferred.is_none(), "no preferred types set");
@@ -617,8 +688,11 @@ mod tests {
         ];
         // Lith V1 drops on Perita; Axi M1 doesn't.
         let legends_relics: HashSet<String> = ["Lith V1 Relic".to_string()].into();
-        let names = vec!["Mag Prime".to_string(), "Volt Prime".to_string()];
-        let s = warframe_summaries(&names, &rows, &HashSet::new(), &legends_relics);
+        let names = BTreeMap::from([
+            ("Mag Prime".to_string(), PrimeKind::Warframe),
+            ("Volt Prime".to_string(), PrimeKind::Warframe),
+        ]);
+        let s = prime_summaries(&names, &rows, &HashSet::new(), &legends_relics);
         assert!(!s[0].prime_legends, "Mag Prime's Systems aren't on Perita");
         assert!(
             s[1].prime_legends,

@@ -9,7 +9,10 @@ use super::http;
 use serde::Deserialize;
 
 use crate::config::ApiConfig;
-use crate::models::{DataInfo, DropData, MissionNode, MissionReward, RelicReward, RelicTable};
+use crate::models::{
+    DataInfo, DropData, EnemyResourceDrop, MissionNode, MissionReward, RelicReward, RelicTable,
+};
+use crate::railjack::RailjackNodes;
 
 #[derive(Clone)]
 pub struct DropDataClient {
@@ -46,6 +49,22 @@ impl DropDataClient {
 struct RawAll {
     mission_rewards: BTreeMap<String, BTreeMap<String, RawNode>>,
     relics: Vec<RawRelic>,
+    #[serde(default)]
+    resource_by_avatar: Vec<RawEnemyDrops>,
+}
+
+/// Resources one enemy ("avatar") drops.
+#[derive(Deserialize)]
+struct RawEnemyDrops {
+    source: String,
+    items: Vec<RawEnemyItem>,
+}
+
+#[derive(Deserialize)]
+struct RawEnemyItem {
+    item: String,
+    /// A few entries have none (e.g. "Legendary" drops of Orokin Storage Containers).
+    chance: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -107,6 +126,16 @@ pub fn parse_all(json: &[u8]) -> Result<DropData> {
         }
     }
 
+    // "Venus" -> "Venus Proxima" for Railjack missions (see `crate::railjack`).
+    let railjack_nodes = RailjackNodes::from_missions(
+        missions
+            .iter()
+            .map(|m| (m.node.as_str(), m.game_mode.as_str())),
+    );
+    for mission in &mut missions {
+        mission.planet = railjack_nodes.planet_name(&mission.planet, &mission.node);
+    }
+
     let mut relics: Vec<RelicTable> = raw
         .relics
         .into_iter()
@@ -131,10 +160,25 @@ pub fn parse_all(json: &[u8]) -> Result<DropData> {
 
     fix_relic_rarities(&mut relics);
 
+    let enemy_resources = raw
+        .resource_by_avatar
+        .into_iter()
+        .flat_map(|enemy| {
+            enemy.items.into_iter().filter_map(move |item| {
+                Some(EnemyResourceDrop {
+                    enemy: enemy.source.clone(),
+                    resource: item.item,
+                    chance: item.chance?,
+                })
+            })
+        })
+        .collect();
+
     Ok(DropData {
         info: None,
         missions,
         relics,
+        enemy_resources,
     })
 }
 
@@ -222,6 +266,11 @@ mod tests {
         {"tier": "Axi", "relicName": "A6", "state": "Intact", "rewards": [
           {"itemName": "Atlas Prime Neuroptics Blueprint", "rarity": "Rare", "chance": 2}]},
         {"tier": "Requiem", "state": "Intact", "rewards": []}
+      ],
+      "resourceByAvatar": [
+        {"source": "Raptor", "items": [{"item": "Neural Sensors", "rarity": "Common", "chance": 50}]},
+        {"source": "Orokin Storage Container", "items": [
+          {"item": "Asterite", "rarity": "Legendary", "chance": null}]}
       ]
     }"#;
 
@@ -255,6 +304,17 @@ mod tests {
 
         assert_eq!(data.relics.len(), 1, "nameless relic skipped");
         assert_eq!(data.relics[0].full_name(), "Axi A6 Relic");
+
+        let raptor = EnemyResourceDrop {
+            enemy: "Raptor".into(),
+            resource: "Neural Sensors".into(),
+            chance: 50.0,
+        };
+        assert_eq!(
+            data.enemy_resources,
+            [raptor],
+            "drops without a chance are skipped"
+        );
     }
 
     #[test]

@@ -18,6 +18,18 @@ drops_base_url = "https://drops.warframestat.us"
 # Varzia's current Prime Resurgence stock (live game state), under base_url.
 # Checked on startup and again when the current rotation ends.
 resurgence_path = "/pc/vaultTrader"
+# Every warframe with its picture names, under base_url. Fetched at most once a week.
+warframes_path = "/warframes"
+# Item pictures (Digital Extremes' art, mirrored by warframestat.us). Each is
+# downloaded the first time it's shown and kept in the data folder.
+images_base_url = "https://cdn.warframestat.us/img"
+# Every item's picture name (for resource icons), under base_url. Fetched at most once a
+# week; `only=` asks for just the fields RelicView uses.
+items_path = "/items?only=name,imageName,category"
+# Digital Extremes' official game data export, for crafting recipes. The index lists the
+# current files; they're downloaded from public_export_base_url at most once a week.
+public_export_index_url = "https://origin.warframe.com/PublicExport/index_en.txt.lzma"
+public_export_base_url = "https://content.warframe.com/PublicExport/Manifest"
 download_timeout_secs = 120
 
 [db]

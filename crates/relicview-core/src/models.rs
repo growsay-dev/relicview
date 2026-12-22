@@ -100,6 +100,17 @@ pub struct DropData {
     pub info: Option<DataInfo>,
     pub missions: Vec<MissionNode>,
     pub relics: Vec<RelicTable>,
+    /// Resources that enemies drop themselves, e.g. Neural Sensors from Raptors.
+    pub enemy_resources: Vec<EnemyResourceDrop>,
+}
+
+/// An enemy's chance per kill of dropping a resource.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnemyResourceDrop {
+    pub enemy: String,
+    pub resource: String,
+    /// Percent chance per kill.
+    pub chance: f64,
 }
 
 // ---- User preferences ------------------------------------------------------------------
@@ -113,9 +124,10 @@ pub struct Preferences {
     /// Show only icons in the app's navigation sidebar.
     #[serde(default)]
     pub sidebar_collapsed: bool,
-    /// "Hide vaulted" checked on the Warframes page.
-    #[serde(default)]
-    pub hide_vaulted_warframes: bool,
+    /// "Hide vaulted" checked on the Arsenal lists (Warframes, Primary, ...). Saved as
+    /// `hide_vaulted_warframes` before weapons were added.
+    #[serde(default, alias = "hide_vaulted_warframes")]
+    pub hide_vaulted_primes: bool,
     /// "Hide vaulted" checked on the Relics page.
     #[serde(default)]
     pub hide_vaulted_relics: bool,
@@ -137,15 +149,30 @@ pub struct Preferences {
     /// `prime_legends_color_auto` is off.
     #[serde(default)]
     pub prime_legends_color: Option<String>,
-    /// Order of the warframe list.
-    #[serde(default)]
-    pub warframe_list_order: ListOrder,
+    /// Expandable sections (e.g. a part's relic list) start opened rather than closed.
+    #[serde(default = "yes")]
+    pub sections_start_open: bool,
+    /// Order of the Arsenal lists. Saved as `warframe_list_order` before weapons were
+    /// added.
+    #[serde(default, alias = "warframe_list_order")]
+    pub prime_list_order: ListOrder,
     /// Order of the relic list.
     #[serde(default)]
     pub relic_list_order: ListOrder,
     /// Squad size and refinement that relic drop chances are shown for.
     #[serde(default)]
     pub chances: ChanceSettings,
+    /// How many places Back can return to (see `HISTORY_SIZES`).
+    #[serde(default = "default_history_size")]
+    pub history_size: usize,
+}
+
+/// The history sizes Settings offers, and the default.
+pub const HISTORY_SIZES: std::ops::RangeInclusive<usize> = 1..=500;
+pub const DEFAULT_HISTORY_SIZE: usize = 50;
+
+fn default_history_size() -> usize {
+    DEFAULT_HISTORY_SIZE
 }
 
 fn yes() -> bool {
@@ -267,14 +294,16 @@ impl Default for Preferences {
         Self {
             mission_types: BTreeSet::new(),
             sidebar_collapsed: false,
-            hide_vaulted_warframes: false,
+            hide_vaulted_primes: false,
             hide_vaulted_relics: false,
             light_mode: false,
             resurgence_color_auto: true,
             resurgence_color: None,
             prime_legends_color_auto: true,
             prime_legends_color: None,
-            warframe_list_order: ListOrder::default(),
+            sections_start_open: true,
+            history_size: DEFAULT_HISTORY_SIZE,
+            prime_list_order: ListOrder::default(),
             relic_list_order: ListOrder::default(),
             chances: ChanceSettings::default(),
         }
@@ -329,16 +358,211 @@ pub struct PartPlan {
     pub item: String,
     /// Short label, e.g. "Neuroptics Blueprint".
     pub part: String,
+    /// How many of this part the Prime takes: 2 for Nami Skyla Prime's Blade, 1 for most.
+    pub needed: u64,
     pub relics: Vec<RelicOption>,
     pub ideal: Option<FarmOption>,
     pub preferred: Option<FarmOption>,
+    /// What building the part costs. `None` if the recipes couldn't be downloaded.
+    pub recipe: Option<PartRecipe>,
 }
 
-/// A Prime warframe in the warframe list.
+/// What a blueprint takes to build, and where to farm each resource.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PartRecipe {
+    pub credits: u64,
+    pub resources: Vec<ResourceNeed>,
+    /// Other Primes it's built from, e.g. 2 Bronco Prime for Akbronco Prime. They come
+    /// from their own relics, so they aren't resources.
+    pub other_primes: Vec<PrimeCount>,
+}
+
+/// A number of a Prime, e.g. 2 Bronco Prime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct WarframeSummary {
+pub struct PrimeCount {
+    pub name: String,
+    pub count: u64,
+}
+
+/// One resource a recipe needs, and where to farm it (see [`crate::resources`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResourceNeed {
+    /// e.g. "Neurodes".
+    pub name: String,
+    pub count: u64,
+    /// Planets where enemies and containers drop it.
+    pub planets: Vec<String>,
+    /// Where RelicView suggests farming it (see `resources::farm`).
+    pub suggested: Option<ResourceSpot>,
+    /// The same among the preferred mission types.
+    pub preferred: Option<ResourceSpot>,
+    /// The enemy most likely to drop it.
+    pub enemy: Option<EnemyDrop>,
+}
+
+/// A mission reward that can be a resource.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResourceMission {
+    pub planet: String,
+    pub node: String,
+    pub game_mode: String,
+    pub rotation: Option<String>,
+    /// Percent chance per reward that it's some amount of the resource.
+    pub chance: f64,
+}
+
+/// A place to farm a resource.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResourceSpot {
+    /// A Dark Sector mission on a planet whose enemies and containers drop the resource,
+    /// with that Dark Sector's bonus to resource drops.
+    DarkSector(DarkSectorMission),
+    /// Another mission on such a planet.
+    Planet(PlanetMission),
+    /// A mission whose rewards can be the resource.
+    Reward(ResourceMission),
+}
+
+/// A Dark Sector mission, e.g. Zabala on Eris Mortem.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DarkSectorMission {
+    pub planet: String,
+    pub node: String,
+    /// e.g. "Survival".
+    pub game_mode: String,
+    /// Bonus to resource drop chance, in percent (30 = +30%).
+    pub resource_bonus: u32,
+    pub levels: Option<EnemyLevels>,
+}
+
+/// A star chart mission, e.g. Ani, a Survival on the Void.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlanetMission {
+    pub planet: String,
+    pub node: String,
+    pub game_mode: String,
+    /// `None` if DE's export doesn't list the node.
+    pub levels: Option<EnemyLevels>,
+}
+
+/// The enemy levels of a mission, e.g. 20 to 25.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct EnemyLevels {
+    pub min: u32,
+    pub max: u32,
+}
+
+/// An enemy that drops a resource.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EnemyDrop {
+    pub enemy: String,
+    /// Percent chance per kill.
+    pub chance: f64,
+}
+
+// ---- Resources (the Wiki's Resources tab) ----------------------------------------------
+
+/// One entry of the resource list.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResourceSummary {
+    /// e.g. "Neurodes".
+    pub name: String,
+    /// How many Prime warframe parts need it.
+    pub used_in: usize,
+}
+
+/// Everything known about one resource.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResourceDetail {
+    pub name: String,
+    /// The in-game description, from Digital Extremes' game data.
+    pub description: Option<String>,
+    /// "Common", "Uncommon" or "Rare" if it's a planet resource.
+    pub planet_rarity: Option<String>,
+    /// Planets where enemies and containers drop it.
+    pub planets: Vec<String>,
+    /// The Dark Sector missions on those planets, suggested one first.
+    pub dark_sectors: Vec<DarkSectorMission>,
+    /// Where RelicView suggests farming it, as on a warframe part (see `resources::farm`).
+    pub suggested: Option<ResourceSpot>,
+    /// The same among the preferred mission types.
+    pub preferred: Option<ResourceSpot>,
+    /// Every mission reward that can be it, highest chance first.
+    pub missions: Vec<ResourceMissionDrop>,
+    /// Every enemy that drops it, most likely first.
+    pub enemies: Vec<EnemyDrop>,
+    /// Prime warframe parts that need it.
+    pub used_in: Vec<RecipeUse>,
+    /// The user's preferred mission types, to mark those missions.
+    pub preferred_types: Vec<String>,
+}
+
+/// A mission (and rotation) that can reward a resource, with how much it gives.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResourceMissionDrop {
+    /// Where, and the chance per reward that it's some amount of the resource.
+    pub mission: ResourceMission,
+    /// Each stack size it can come in, smallest first, e.g. 1 at 15% and 2 at 10%.
+    pub stacks: Vec<StackChance>,
+    /// Average amount of the resource per reward, e.g. 0.35.
+    pub expected_amount: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StackChance {
+    pub amount: u64,
+    /// Percent chance per reward.
+    pub chance: f64,
+}
+
+/// A blueprint that needs a resource.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RecipeUse {
+    /// The Prime, e.g. "Volt Prime".
+    pub prime: String,
+    pub kind: PrimeKind,
+    /// e.g. "Neuroptics Blueprint".
+    pub part: String,
+    pub count: u64,
+}
+
+/// What a Prime is, which decides its Arsenal tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PrimeKind {
+    Warframe,
+    /// Rifles, shotguns, bows, ... (DE's "LongGuns").
+    Primary,
+    /// Pistols and other sidearms (DE's "Pistols").
+    Secondary,
+    Melee,
+}
+
+impl PrimeKind {
+    pub const ALL: [PrimeKind; 4] = [
+        PrimeKind::Warframe,
+        PrimeKind::Primary,
+        PrimeKind::Secondary,
+        PrimeKind::Melee,
+    ];
+
+    /// "warframe", "primary weapon", ... for sentences.
+    pub fn description(self) -> &'static str {
+        match self {
+            PrimeKind::Warframe => "warframe",
+            PrimeKind::Primary => "primary weapon",
+            PrimeKind::Secondary => "secondary weapon",
+            PrimeKind::Melee => "melee weapon",
+        }
+    }
+}
+
+/// A Prime warframe or weapon in an Arsenal list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrimeSummary {
     /// e.g. "Volt Prime".
     pub name: String,
+    pub kind: PrimeKind,
     /// Parts with at least one relic that a current mission drops.
     pub farmable_parts: usize,
     pub total_parts: usize,
@@ -347,7 +571,7 @@ pub struct WarframeSummary {
     pub prime_legends: bool,
 }
 
-impl WarframeSummary {
+impl PrimeSummary {
     /// Vaulted: at least one part can't currently be farmed, so the set can't be completed
     /// without trading.
     pub fn vaulted(&self) -> bool {
@@ -397,10 +621,14 @@ pub struct RelicDetail {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct WarframePlan {
+pub struct PrimePlan {
     /// e.g. "Volt Prime".
-    pub warframe: String,
+    pub name: String,
+    pub kind: PrimeKind,
     pub parts: Vec<PartPlan>,
+    /// What the whole Prime takes to build: every part's resources and credits added up.
+    /// `None` until the recipes are downloaded.
+    pub total_recipe: Option<PartRecipe>,
     pub preferred_types: Vec<String>,
     /// What the relic chances are for.
     pub chances: ChanceSettings,
@@ -411,13 +639,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preferences_saved_before_weapons_keep_their_list_settings() {
+        let json = r#"{"hide_vaulted_warframes":true,"warframe_list_order":"Source"}"#;
+        let p: Preferences = serde_json::from_str(json).unwrap();
+        assert!(p.hide_vaulted_primes);
+        assert_eq!(p.prime_list_order, ListOrder::Source);
+    }
+
+    #[test]
     fn preferences_saved_by_older_versions_still_load() {
         let p: Preferences = serde_json::from_str(r#"{"mission_types":["Survival"]}"#).unwrap();
         assert!(p.mission_types.contains("Survival"));
-        assert!(!p.sidebar_collapsed && !p.hide_vaulted_warframes && !p.hide_vaulted_relics);
+        assert!(!p.sidebar_collapsed && !p.hide_vaulted_primes && !p.hide_vaulted_relics);
         assert!(!p.light_mode && p.resurgence_color_auto && p.resurgence_color.is_none());
         assert!(p.prime_legends_color_auto && p.prime_legends_color.is_none());
-        assert_eq!(p.warframe_list_order, ListOrder::Name);
+        assert!(p.sections_start_open);
+        assert_eq!(p.history_size, DEFAULT_HISTORY_SIZE);
+        assert_eq!(p.prime_list_order, ListOrder::Name);
         assert_eq!(p.relic_list_order, ListOrder::Name);
         assert_eq!(p.chances, ChanceSettings::default());
         assert_eq!(p.chances.squad_size, 4);

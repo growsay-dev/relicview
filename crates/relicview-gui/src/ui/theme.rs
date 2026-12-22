@@ -100,7 +100,7 @@ pub fn resurgence(ui: &egui::Ui) -> Color32 {
     color(ui, Highlight::Resurgence)
 }
 
-/// Color for Prime Legends warframes.
+/// Color for Prime Legends Primes.
 pub fn prime_legends(ui: &egui::Ui) -> Color32 {
     color(ui, Highlight::PrimeLegends)
 }

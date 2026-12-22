@@ -29,6 +29,11 @@ pub struct ApiConfig {
     pub drops_base_url: String,
     pub download_timeout_secs: u64,
     pub resurgence_path: String,
+    pub warframes_path: String,
+    pub items_path: String,
+    pub images_base_url: String,
+    pub public_export_index_url: String,
+    pub public_export_base_url: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

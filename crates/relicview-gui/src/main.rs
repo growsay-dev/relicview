@@ -49,8 +49,9 @@ fn main() -> Result<()> {
     };
     let handle = rt.handle().clone();
     let launch = ui::Launch {
-        warframe: args.warframe.clone(),
+        prime: args.warframe.clone().or_else(|| args.weapon.clone()),
         relic: args.relic.clone(),
+        resource: args.resource.clone(),
     };
     eframe::run_native(
         WINDOW_TITLE,

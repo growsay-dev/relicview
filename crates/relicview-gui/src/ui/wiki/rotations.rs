@@ -1,4 +1,5 @@
-//! Wiki tab: how each mission type hands out its rotation rewards (A, B, C).
+//! The Wiki's "Mission rotations" tab: how each mission type hands out its rotation
+//! rewards (A, B, C).
 
 use std::collections::BTreeSet;
 
@@ -6,11 +7,11 @@ use eframe::egui::{self, RichText};
 use relicview_core::rotations::{self, ModeRules, Rotations};
 
 #[derive(Default)]
-pub struct WikiPage {
+pub struct RotationsPage {
     filter: String,
 }
 
-impl WikiPage {
+impl RotationsPage {
     /// `preferred` = the user's preferred mission types, marked on their sections.
     pub fn show(&mut self, ui: &mut egui::Ui, preferred: &BTreeSet<String>) {
         egui::CentralPanel::default().show(ui, |ui| {

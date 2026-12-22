@@ -1,15 +1,26 @@
 //! Use cases shared by every front end (the "service layer").
 
-use anyhow::Result;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 
-use crate::api::{DropDataClient, WarframeStatClient};
+use anyhow::Result;
+use jiff::{SignedDuration, Timestamp};
+
+use crate::api::{DropDataClient, PublicExportClient, WarframeStatClient};
 use crate::config::{AppConfig, AppDirs};
 use crate::db::Database;
+use crate::images::ItemImages;
 use crate::models::{
-    ChanceSettings, DataInfo, DropEntry, Preferences, RelicDetail, RelicSummary, WarframePlan,
-    WarframeSummary,
+    ChanceSettings, DataInfo, DropEntry, EnemyLevels, PartRecipe, PlanetMission, Preferences,
+    PrimeCount, PrimeKind, PrimePlan, PrimeSummary, RecipeUse, RelicDetail, RelicSummary,
+    ResourceDetail, ResourceSummary,
 };
 use crate::plan;
+use crate::railjack::node_without_suffix;
+use crate::recipes::{
+    PrimeWeapon, Recipes, items_from_export, node_levels_from_export, weapon_kind,
+};
+use crate::resources::FarmSources;
 use crate::resurgence::Resurgence;
 
 const PREFERENCES_KEY: &str = "preferences";
@@ -23,8 +34,20 @@ const OLD_RESURGENCE_KEY: &str = "resurgence_raw";
 ///
 /// - 1: the first versions.
 /// - 2: relic rarities are worked out from the chances (see [`crate::rarity`]).
-const IMPORT_VERSION: &str = "2";
+/// - 3: resources that enemies drop are imported too (see [`crate::resources`]).
+const IMPORT_VERSION: &str = "3";
 const IMPORT_VERSION_KEY: &str = "import_version";
+
+/// Cache key and lifetime of the crafting recipes ([`Recipes`]).
+const RECIPES_KEY: &str = "recipes";
+const RECIPES_MAX_AGE: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// Cache key and lifetime of the item picture list ([`ItemImages`]).
+const ITEM_IMAGES_KEY: &str = "item_images";
+const ITEM_IMAGES_MAX_AGE: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// Every PNG file starts with these bytes.
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Cheap to clone: every field is a handle to a shared pool.
 #[derive(Clone)]
@@ -32,6 +55,10 @@ pub struct RelicService {
     api: WarframeStatClient,
     drops: DropDataClient,
     db: Database,
+    /// Digital Extremes' game data export, for crafting recipes.
+    public_export: PublicExportClient,
+    /// Where downloaded item pictures are kept.
+    images_dir: PathBuf,
 }
 
 /// Result of checking for new drop data.
@@ -73,15 +100,27 @@ impl RelicService {
         let db = Database::open(&dirs.data_dir, &cfg.db).await?;
         let api = WarframeStatClient::new(&cfg.api)?;
         let drops = DropDataClient::new(&cfg.api)?;
+        let public_export = PublicExportClient::new(&cfg.api)?;
         db.delete_meta(OLD_RESURGENCE_KEY).await?;
-        Ok(Self { api, drops, db })
+        Ok(Self {
+            api,
+            drops,
+            db,
+            public_export,
+            images_dir: dirs.data_dir.join("images"),
+        })
     }
 
     /// Fetch from the API, cache the rows, then answer from the cache.
     /// If the API is unreachable, fall back to whatever is already cached.
     pub async fn search(&self, query: &str) -> Result<SearchResult> {
         let source = match self.api.search_drops(query).await {
-            Ok(drops) => {
+            Ok(mut drops) => {
+                // "Venus/…" -> "Venus Proxima/…" for Railjack missions.
+                let railjack_nodes = self.db.railjack_nodes().await?;
+                for drop in &mut drops {
+                    drop.place = railjack_nodes.place_name(&drop.place);
+                }
                 self.db.upsert_drops(&drops).await?;
                 Source::Live
             }
@@ -105,12 +144,16 @@ impl RelicService {
 
     /// Download the full drop tables if they changed since the last import
     /// (or always, with `force`).
+    /// Whether the stored drop data was imported by this version of RelicView's import
+    /// (see `IMPORT_VERSION`). If not, [`Self::refresh_drop_data`] imports it again.
+    pub async fn import_is_current(&self) -> Result<bool> {
+        Ok(self.db.meta(IMPORT_VERSION_KEY).await?.as_deref() == Some(IMPORT_VERSION))
+    }
+
     pub async fn refresh_drop_data(&self, force: bool) -> Result<RefreshOutcome> {
         let remote = self.drops.info().await?;
         let same_download = self.db.data_info().await?.as_ref() == Some(&remote);
-        let same_import =
-            self.db.meta(IMPORT_VERSION_KEY).await?.as_deref() == Some(IMPORT_VERSION);
-        if !force && same_download && same_import {
+        if !force && same_download && self.import_is_current().await? {
             return Ok(RefreshOutcome::UpToDate(remote));
         }
         tracing::info!("downloading drop data {}", remote.hash);
@@ -131,27 +174,46 @@ impl RelicService {
         self.db.data_info().await
     }
 
-    /// Prime warframes that have parts in relics, e.g. "Volt Prime", sorted.
-    pub async fn warframes(&self) -> Result<Vec<String>> {
-        let items = self.db.relic_items_like("% Prime Neuroptics%").await?;
-        let mut names: Vec<String> = items
+    /// Every Prime warframe and weapon that relics hold parts of, e.g. "Volt Prime", with
+    /// its kind.
+    ///
+    /// Warframes are the Primes with Neuroptics. Which Primes are primary, secondary or
+    /// melee weapons comes from the recipes (see [`Recipes::weapons`]), so until those are
+    /// downloaded only warframes are listed. Sentinels, arch-guns and the like aren't
+    /// listed.
+    pub async fn primes(&self) -> Result<BTreeMap<String, PrimeKind>> {
+        let items = self.db.relic_items_like("% Prime %").await?;
+        let mut primes = BTreeMap::new();
+        for item in &items {
+            if let Some(warframe) = plan::warframe_from_neuroptics(item) {
+                primes.insert(warframe, PrimeKind::Warframe);
+            }
+        }
+        let recipes = self.cached_recipes().await?;
+        let weapon_kinds: HashMap<&str, PrimeKind> = recipes
             .iter()
-            .filter_map(|i| plan::warframe_from_neuroptics(i))
+            .flat_map(|r| &r.weapons)
+            .map(|w| (w.name.as_str(), w.kind))
             .collect();
-        names.sort();
-        names.dedup();
-        Ok(names)
+        for item in &items {
+            if let Some(prime) = plan::prime_of_part(item)
+                && let Some(&kind) = weapon_kinds.get(prime.as_str())
+            {
+                primes.entry(prime).or_insert(kind);
+            }
+        }
+        Ok(primes)
     }
 
-    /// Every Prime warframe with how many of its parts can currently be farmed.
-    pub async fn warframe_summaries(&self) -> Result<Vec<WarframeSummary>> {
-        let names = self.warframes().await?;
+    /// Every Prime warframe and weapon with how many of its parts can currently be farmed.
+    pub async fn prime_summaries(&self) -> Result<Vec<PrimeSummary>> {
+        let primes = self.primes().await?;
         let items: Vec<String> = self
             .db
             .relic_items_like("% Prime %")
             .await?
             .into_iter()
-            .filter(|i| plan::warframe_for_part(i, &names).is_some())
+            .filter(|i| plan::prime_of_part(i).is_some_and(|p| primes.contains_key(&p)))
             .collect();
         let rows = self.db.relic_rewards_for_items(&items).await?;
         let vaulted = self
@@ -166,36 +228,354 @@ impl RelicService {
             .db
             .relics_dropped_on_planet(plan::PRIME_LEGENDS_PLANET)
             .await?;
-        Ok(plan::warframe_summaries(
-            &names,
+        Ok(plan::prime_summaries(
+            &primes,
             &rows,
             &vaulted,
             &prime_legends_relics,
         ))
     }
 
-    /// Relics for each of `warframe`'s parts, with the ideal and preferred mission for each.
-    /// `chances` overrides the saved squad size and refinement for this plan only; `None`
-    /// uses the saved ones.
-    pub async fn warframe_plan(
+    /// Relics for each of a Prime's parts (e.g. "Volt Prime" or "Braton Prime"), with the
+    /// ideal and preferred mission for each, and what building each part costs. `chances`
+    /// overrides the saved squad size and refinement for this plan only; `None` uses the
+    /// saved ones.
+    pub async fn prime_plan(
         &self,
-        warframe: &str,
+        prime: &str,
         chances: Option<ChanceSettings>,
-    ) -> Result<WarframePlan> {
+    ) -> Result<PrimePlan> {
+        let Some(&kind) = self.primes().await?.get(prime) else {
+            anyhow::bail!("no Prime warframe or weapon named `{prime}`");
+        };
         let prefs = self.preferences_with_chances(chances).await?;
         let items: Vec<String> = self
             .db
-            .relic_items_like(&format!("{warframe} %"))
+            .relic_items_like(&format!("{prime} %"))
             .await?
             .into_iter()
-            .filter(|i| plan::part_label(warframe, i).is_some())
+            .filter(|i| plan::part_label(prime, i).is_some())
             .collect();
         let rows = self.db.relic_rewards_for_items(&items).await?;
         let mut relics: Vec<String> = rows.iter().map(|r| r.relic.clone()).collect();
         relics.sort();
         relics.dedup();
         let sources = self.db.relic_sources(&relics).await?;
-        Ok(plan::build(warframe, &rows, &sources, &prefs))
+        let mut plan = plan::build(prime, kind, &rows, &sources, &prefs);
+        self.add_recipes(&mut plan, &prefs).await?;
+        Ok(plan)
+    }
+
+    // ---- Resources (the Wiki's Resources tab) ----
+
+    /// Every resource RelicView knows about, by name, with how many Prime parts need it.
+    pub async fn resources(&self) -> Result<Vec<ResourceSummary>> {
+        let recipes = self.cached_recipes().await?;
+        let names = self.resource_names(recipes.as_ref()).await?;
+        let mut used_in: HashMap<&str, usize> = HashMap::new();
+        if let Some(recipes) = &recipes {
+            for recipe in recipes.blueprints.values() {
+                for ingredient in recipe.resource_ingredients() {
+                    *used_in.entry(ingredient.name.as_str()).or_default() += 1;
+                }
+            }
+        }
+        Ok(names
+            .iter()
+            .map(|name| ResourceSummary {
+                used_in: used_in.get(name.as_str()).copied().unwrap_or(0),
+                name: name.clone(),
+            })
+            .collect())
+    }
+
+    /// Everything known about one resource, e.g. "Neurodes": where it drops (planets,
+    /// every mission reward and enemy, best first) and what needs it.
+    pub async fn resource_detail(&self, resource: &str) -> Result<ResourceDetail> {
+        let prefs = self.preferences().await?;
+        let recipes = self.cached_recipes().await?;
+        let wanted = [resource.to_owned()];
+        let rewards = self.db.resource_rewards(&wanted).await?;
+        let enemies = self.db.enemy_resource_drops(&wanted).await?;
+        let missions = self.star_chart_missions(recipes.as_ref()).await?;
+        let sources = FarmSources {
+            rewards: &rewards,
+            enemies: &enemies,
+            missions: &missions,
+        };
+        let preferred = |game_mode: &str| prefs.mission_types.contains(game_mode);
+        let farm = crate::resources::farm(resource, 0, &sources, &preferred);
+
+        // Which Prime parts need it, and how many.
+        let primes = self.primes().await?;
+        let mut used_in = Vec::new();
+        if let Some(recipes) = &recipes {
+            for (blueprint, recipe) in &recipes.blueprints {
+                let ingredients = recipe.resource_ingredients();
+                let Some(ingredient) = ingredients.iter().find(|i| i.name == resource) else {
+                    continue;
+                };
+                let Some(prime) = plan::prime_of_part(blueprint) else {
+                    continue;
+                };
+                let Some(&kind) = primes.get(&prime) else {
+                    continue;
+                };
+                let Some(part) = plan::part_label(&prime, blueprint) else {
+                    continue;
+                };
+                used_in.push(RecipeUse {
+                    part: part.to_owned(),
+                    prime,
+                    kind,
+                    count: ingredient.count,
+                });
+            }
+        }
+        // Warframes first, then primary, secondary and melee weapons.
+        used_in.sort_by(|a, b| {
+            (a.kind, &a.prime)
+                .cmp(&(b.kind, &b.prime))
+                .then_with(|| plan::part_order_key(&a.part).cmp(&plan::part_order_key(&b.part)))
+        });
+
+        let planet = crate::resources::planet_resource(resource);
+        Ok(ResourceDetail {
+            name: resource.to_owned(),
+            description: recipes
+                .as_ref()
+                .and_then(|r| r.resources.get(resource))
+                .filter(|d| !d.is_empty())
+                .cloned(),
+            planet_rarity: planet.map(|p| p.rarity.to_owned()),
+            planets: planet
+                .map(|p| p.planets.iter().map(|s| s.to_string()).collect())
+                .unwrap_or_default(),
+            dark_sectors: crate::resources::dark_sectors_for(resource, &missions),
+            suggested: farm.suggested,
+            preferred: farm.preferred,
+            missions: crate::resources::mission_drops(resource, &rewards),
+            enemies: crate::resources::enemy_drops(resource, &enemies),
+            used_in,
+            preferred_types: prefs.mission_types.iter().cloned().collect(),
+        })
+    }
+
+    /// The resources the Wiki lists. The drop data's enemy "resources" also include
+    /// arcanes, Archon Shards and a skin, so only names DE's export calls a resource are
+    /// kept (once the recipes, which hold that list, are downloaded).
+    async fn resource_names(&self, recipes: Option<&Recipes>) -> Result<BTreeSet<String>> {
+        let mut names = self.resource_candidates(recipes).await?;
+        let known = recipes
+            .map(|r| &r.resources)
+            .filter(|known| !known.is_empty());
+        if let Some(known) = known {
+            names.retain(|name| known.contains_key(name));
+        }
+        Ok(names)
+    }
+
+    /// Names that might be resources: planet resources, everything a saved recipe needs,
+    /// and everything enemies drop. Left out: Captura scenes, and "Region Resource", which
+    /// stands for "the planet's resources" in the drop data.
+    async fn resource_candidates(&self, recipes: Option<&Recipes>) -> Result<BTreeSet<String>> {
+        let mut names: BTreeSet<String> = crate::resources::PLANET_RESOURCES
+            .iter()
+            .map(|r| r.name.to_owned())
+            .collect();
+        if let Some(recipes) = recipes {
+            for recipe in recipes.blueprints.values() {
+                names.extend(
+                    recipe
+                        .resource_ingredients()
+                        .into_iter()
+                        .map(|i| i.name.clone()),
+                );
+            }
+        }
+        let dropped = self.db.enemy_resource_names().await?;
+        names.extend(
+            dropped
+                .into_iter()
+                .filter(|name| name != "Region Resource" && !name.ends_with(" Scene")),
+        );
+        Ok(names)
+    }
+
+    // ---- Crafting recipes ----
+
+    /// Give each part of `plan` its recipe, with where to farm each resource, and how
+    /// many of it the Prime takes. Uses the recipes already downloaded (see
+    /// [`Self::refresh_recipes`]); without them, parts keep no recipe.
+    async fn add_recipes(&self, plan: &mut PrimePlan, prefs: &Preferences) -> Result<()> {
+        let Some(recipes) = self.cached_recipes().await? else {
+            return Ok(());
+        };
+        // The Prime's own blueprint lists its parts: how many of each it takes (two
+        // Blades for Nami Skyla Prime), and other Primes it's built from (two Bronco
+        // Primes for Akbronco Prime).
+        let main_blueprint = format!("{} Blueprint", plan.name);
+        let mut other_primes = Vec::new();
+        if let Some(main) = recipes.blueprints.get(&main_blueprint) {
+            for ingredient in main.ingredients.iter().filter(|i| i.from_relics) {
+                // A warframe's blueprint lists "Volt Prime Neuroptics", the part built from
+                // the relic's "Volt Prime Neuroptics Blueprint".
+                let part = plan.parts.iter_mut().find(|p| {
+                    p.item == ingredient.name || p.item == format!("{} Blueprint", ingredient.name)
+                });
+                match part {
+                    Some(part) => part.needed = ingredient.count,
+                    None if plan::part_label(&plan.name, &ingredient.name).is_none() => {
+                        other_primes.push(PrimeCount {
+                            name: ingredient.name.clone(),
+                            count: ingredient.count,
+                        });
+                    }
+                    None => {}
+                }
+            }
+        }
+
+        let mut resources: Vec<String> = plan
+            .parts
+            .iter()
+            .filter_map(|part| recipes.blueprints.get(&part.item))
+            .flat_map(|recipe| recipe.resource_ingredients())
+            .map(|i| i.name.clone())
+            .collect();
+        resources.sort();
+        resources.dedup();
+        let rewards = self.db.resource_rewards(&resources).await?;
+        let enemies = self.db.enemy_resource_drops(&resources).await?;
+        let missions = self.star_chart_missions(Some(&recipes)).await?;
+        let sources = FarmSources {
+            rewards: &rewards,
+            enemies: &enemies,
+            missions: &missions,
+        };
+        let preferred = |game_mode: &str| prefs.mission_types.contains(game_mode);
+
+        for part in &mut plan.parts {
+            let Some(recipe) = recipes.blueprints.get(&part.item) else {
+                continue;
+            };
+            let resources = recipe
+                .resource_ingredients()
+                .into_iter()
+                .map(|i| crate::resources::farm(&i.name, i.count, &sources, &preferred))
+                .collect();
+            let other_primes = if part.item == main_blueprint {
+                other_primes.clone()
+            } else {
+                Vec::new()
+            };
+            part.recipe = Some(PartRecipe {
+                credits: recipe.credits,
+                resources,
+                other_primes,
+            });
+        }
+        let part_recipes: Vec<&PartRecipe> = plan
+            .parts
+            .iter()
+            .filter_map(|p| p.recipe.as_ref())
+            .collect();
+        plan.total_recipe = crate::recipes::add_up(&part_recipes);
+        Ok(())
+    }
+
+    /// Every star chart mission (not events or Conclave), with its enemy levels from
+    /// the recipes' copy of DE's `ExportRegions` (none before they're downloaded).
+    async fn star_chart_missions(&self, recipes: Option<&Recipes>) -> Result<Vec<PlanetMission>> {
+        let levels: HashMap<(&str, &str), EnemyLevels> = recipes
+            .iter()
+            .flat_map(|r| &r.node_levels)
+            .map(|n| ((n.planet.as_str(), n.node.as_str()), n.levels))
+            .collect();
+        let rows = self.db.star_chart_missions().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(planet, node, game_mode)| {
+                // "Naeglar (Caches)" is Naeglar's caches, at Naeglar's levels.
+                let levels = levels
+                    .get(&(planet.as_str(), node_without_suffix(&node)))
+                    .copied();
+                PlanetMission {
+                    planet,
+                    node,
+                    game_mode,
+                    levels,
+                }
+            })
+            .collect())
+    }
+
+    async fn cached_recipes(&self) -> Result<Option<Recipes>> {
+        Ok(self
+            .db
+            .meta(RECIPES_KEY)
+            .await?
+            .and_then(|json| serde_json::from_str(&json).ok()))
+    }
+
+    /// Download the crafting recipes (with the resource list and mission levels that go
+    /// with them, see [`Recipes`]) if the saved ones are missing or over a week old.
+    /// Returns whether new ones were saved. Needs the drop data, because only recipes of
+    /// items that relics contain are kept.
+    pub async fn refresh_recipes(&self) -> Result<bool> {
+        let cached = self.cached_recipes().await?;
+        let now = Timestamp::now();
+        // Recipes saved by an older version lack something: get new ones.
+        let fresh = cached.is_some_and(|c| {
+            now.duration_since(c.fetched) < RECIPES_MAX_AGE && c.format == crate::recipes::FORMAT
+        });
+        if fresh {
+            return Ok(false);
+        }
+        let relic_items = self.db.relic_reward_items().await?;
+        anyhow::ensure!(
+            !relic_items.is_empty(),
+            "the drop data isn't downloaded yet, so recipes can't be matched to items"
+        );
+
+        let export = &self.public_export;
+        let index = export.index().await?;
+        let resources_json = export.file(&index, "ExportResources_en.json").await?;
+        let resource_items = items_from_export(&resources_json, "ExportResources")?;
+        let warframes_json = export.file(&index, "ExportWarframes_en.json").await?;
+        let warframe_items = items_from_export(&warframes_json, "ExportWarframes")?;
+        let weapons_json = export.file(&index, "ExportWeapons_en.json").await?;
+        let weapon_items = items_from_export(&weapons_json, "ExportWeapons")?;
+        // Internal name -> in-game name, for all three files.
+        let names: HashMap<String, String> = resource_items
+            .iter()
+            .chain(&warframe_items)
+            .chain(&weapon_items)
+            .map(|item| (item.unique_name.clone(), item.name.clone()))
+            .collect();
+
+        let recipes_json = export.file(&index, "ExportRecipes_en.json").await?;
+        let mut recipes = Recipes::from_export(&recipes_json, &names, &relic_items, now)?;
+        recipes.weapons = prime_weapons(&weapon_items, &relic_items);
+
+        // Which of the names the Wiki might list are really resources, and their
+        // descriptions. Some names appear more than once; the first description wins.
+        let candidates = self.resource_candidates(Some(&recipes)).await?;
+        for item in resource_items {
+            if !candidates.contains(&item.name) {
+                continue;
+            }
+            let description = recipes.resources.entry(item.name).or_default();
+            if description.is_empty() {
+                *description = item.description.unwrap_or_default();
+            }
+        }
+        let regions_json = export.file(&index, "ExportRegions_en.json").await?;
+        recipes.node_levels = node_levels_from_export(&regions_json)?;
+        self.db
+            .set_meta(RECIPES_KEY, &serde_json::to_string(&recipes)?)
+            .await?;
+        Ok(true)
     }
 
     /// Every relic, in natural order (Lith A2 before Lith A10), marking vaulted ones.
@@ -221,7 +601,7 @@ impl RelicService {
     }
 
     /// Contents of a relic (e.g. "Axi A6 Relic") and where to farm it. `chances` works as
-    /// in [`Self::warframe_plan`].
+    /// in [`Self::prime_plan`].
     pub async fn relic_detail(
         &self,
         relic: &str,
@@ -263,9 +643,88 @@ impl RelicService {
         Ok(r.filter(|r| r.is_active(jiff::Timestamp::now())))
     }
 
+    // ---- Item pictures ----
+
+    /// Which picture belongs to which Prime, part and resource. Downloaded at most once a week
+    /// and kept in the database; when offline, the kept copy is used. `None` if it has
+    /// never been downloaded and can't be now.
+    pub async fn item_images(&self) -> Result<Option<ItemImages>> {
+        let cached: Option<ItemImages> = self
+            .db
+            .meta(ITEM_IMAGES_KEY)
+            .await?
+            .and_then(|json| serde_json::from_str(&json).ok());
+        let now = Timestamp::now();
+        // Lists saved before resource icons or weapon pictures were added lack them: get
+        // a new one.
+        let fresh = cached.as_ref().is_some_and(|c| {
+            now.duration_since(c.fetched) < ITEM_IMAGES_MAX_AGE
+                && !c.resources.is_empty()
+                && !c.weapons.is_empty()
+        });
+        if fresh {
+            return Ok(cached);
+        }
+        let fetched = async {
+            let mut images = ItemImages::parse(&self.api.warframes_json().await?, now)?;
+            images.add_items(&self.api.items_json().await?)?;
+            anyhow::Ok(images)
+        };
+        match fetched.await {
+            Ok(images) => {
+                self.db
+                    .set_meta(ITEM_IMAGES_KEY, &serde_json::to_string(&images)?)
+                    .await?;
+                Ok(Some(images))
+            }
+            Err(e) => {
+                tracing::warn!("couldn't download the item picture list, using cache: {e:#}");
+                Ok(cached)
+            }
+        }
+    }
+
+    /// The PNG bytes of an item picture, e.g. "VoltPrime.png": from the data folder, or
+    /// downloaded (and kept there) the first time.
+    pub async fn image_png(&self, name: &str) -> Result<Vec<u8>> {
+        anyhow::ensure!(
+            crate::images::is_safe_image_name(name),
+            "unexpected image name `{name}`"
+        );
+        let path = self.images_dir.join(name);
+        if let Ok(bytes) = tokio::fs::read(&path).await {
+            return Ok(bytes);
+        }
+        let bytes = self.api.image(name).await?;
+        anyhow::ensure!(
+            bytes.starts_with(PNG_SIGNATURE),
+            "`{name}` isn't a PNG image"
+        );
+        // Write to a temporary file first, so a crash can't leave half a picture behind.
+        tokio::fs::create_dir_all(&self.images_dir).await?;
+        let partial = path.with_extension("png.part");
+        tokio::fs::write(&partial, &bytes).await?;
+        tokio::fs::rename(&partial, &path).await?;
+        Ok(bytes)
+    }
+
     async fn fetch_resurgence(&self, cached: Option<&Resurgence>) -> Result<Resurgence> {
-        let known = self.warframes().await?;
-        let mut r = crate::resurgence::parse(&self.api.vault_trader().await?, &known)?;
+        let warframes: Vec<String> = self
+            .primes()
+            .await?
+            .into_iter()
+            .filter(|(_, kind)| *kind == PrimeKind::Warframe)
+            .map(|(name, _)| name)
+            .collect();
+        let weapon_names: HashMap<String, String> = self
+            .cached_recipes()
+            .await?
+            .into_iter()
+            .flat_map(|r| r.weapons)
+            .map(|w| (w.unique_name, w.name))
+            .collect();
+        let json = self.api.vault_trader().await?;
+        let mut r = crate::resurgence::parse(&json, &warframes, &weapon_names)?;
         // Same rotation as the cache: its relic names are still right.
         if let Some(c) = cached.filter(|c| c.relic_ids == r.relic_ids && !c.relics.is_empty()) {
             r.relics = c.relics.clone();
@@ -314,4 +773,29 @@ impl RelicService {
             .set_preference(PREFERENCES_KEY, &serde_json::to_string(prefs)?)
             .await
     }
+}
+
+/// The Prime weapons that relics hold parts of (their blueprint is a relic item), with
+/// their Arsenal tab. Weapons of other kinds (arch-guns, sentinel weapons, ...) are left
+/// out.
+fn prime_weapons(
+    weapon_items: &[crate::recipes::ExportItem],
+    relic_items: &HashSet<String>,
+) -> Vec<PrimeWeapon> {
+    let mut weapons: Vec<PrimeWeapon> = Vec::new();
+    for item in weapon_items {
+        let Some(kind) = item.product_category.as_deref().and_then(weapon_kind) else {
+            continue;
+        };
+        let from_relics = relic_items.contains(&format!("{} Blueprint", item.name));
+        let seen = weapons.iter().any(|w| w.name == item.name);
+        if item.name.ends_with(" Prime") && from_relics && !seen {
+            weapons.push(PrimeWeapon {
+                name: item.name.clone(),
+                kind,
+                unique_name: item.unique_name.clone(),
+            });
+        }
+    }
+    weapons
 }

@@ -1,20 +1,33 @@
 //! Relics page: pick a relic, see everything inside it and where to farm it.
 
+use std::collections::BTreeMap;
+
 use eframe::egui::{self, RichText};
-use relicview_core::plan::warframe_for_part;
+use relicview_core::plan::{part_label, prime_of_part};
 use relicview_core::{
-    ChanceSettings, ListOrder, Refinement, RelicDetail, RelicSummary, Resurgence,
+    ChanceSettings, ListOrder, PrimeKind, Refinement, RelicDetail, RelicSummary, Resurgence,
 };
 
 use super::chance_picker;
 use super::format;
+use super::images;
 use super::list_order::{self, SourceGroup};
 use super::nav::Nav;
+use super::sections;
 use super::tasks::Tasks;
 use super::theme;
 
 /// Shown for Prime Legends relics (see `relicview_core::plan::PRIME_LEGENDS_PLANET`).
 const PRIME_LEGENDS_NOTE: &str = "Prime Legends relic: it drops on Perita.";
+
+/// Icon sizes, in points.
+const LIST_ICON_SIZE: f32 = 26.0;
+const HEADING_ICON_SIZE: f32 = 52.0;
+const CONTENTS_ICON_SIZE: f32 = 30.0;
+
+/// Text sizes next to the icons, a little bigger than normal text so the two line up.
+const ICON_ROW_TEXT_SIZE: f32 = 15.0;
+const HEADING_TEXT_SIZE: f32 = 24.0;
 
 /// One row of the relic list.
 struct ListEntry<'a> {
@@ -131,19 +144,20 @@ impl RelicsPage {
         &mut self,
         ui: &mut egui::Ui,
         tasks: &Tasks,
-        warframes: &[String],
+        primes: &BTreeMap<String, PrimeKind>,
         chances: &mut ChanceSettings,
     ) -> Option<Nav> {
         egui::Panel::left("relic_list")
             .resizable(true)
             .default_size(190.0)
-            .show(ui, |ui| self.show_list(ui, tasks));
+            .show(ui, |ui| self.show_list(ui, tasks, chances.refinement));
         egui::CentralPanel::default()
-            .show(ui, |ui| self.show_detail(ui, warframes, chances))
+            .show(ui, |ui| self.show_detail(ui, tasks, primes, chances))
             .inner
     }
 
-    fn show_list(&mut self, ui: &mut egui::Ui, tasks: &Tasks) {
+    /// `refinement` picks which relic icons to show.
+    fn show_list(&mut self, ui: &mut egui::Ui, tasks: &Tasks, refinement: Refinement) {
         ui.add_space(6.0);
         ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter relics"));
         ui.checkbox(&mut self.hide_vaulted, "Hide vaulted");
@@ -171,7 +185,7 @@ impl RelicsPage {
             .as_ref()
             .map(|r| format::local_time(r.expiry));
         let mut clicked = None;
-        let row_height = ui.spacing().interact_size.y;
+        let row_height = LIST_ICON_SIZE.max(ui.spacing().interact_size.y);
         // show_rows only lays out the visible rows: the list has ~800 relics.
         // auto_shrink(false): fill the panel so the scrollbar sits at its edge, not over the names.
         egui::ScrollArea::vertical().auto_shrink(false).show_rows(
@@ -186,8 +200,22 @@ impl RelicsPage {
                 }
                 for entry in &visible[range] {
                     let selected = self.selected.as_deref() == Some(entry.name);
-                    let text = entry.group.styled_name(ui, entry.name);
-                    let resp = ui.selectable_label(selected, text);
+                    let text = entry
+                        .group
+                        .styled_name(ui, entry.name)
+                        .size(ICON_ROW_TEXT_SIZE);
+                    let resp = ui
+                        .horizontal(|ui| {
+                            let icon = images::relic_icon_name(entry.name, refinement);
+                            let icon = icon.as_deref();
+                            if entry.group == SourceGroup::Vaulted {
+                                images::show_faded(ui, &tasks.images, icon, LIST_ICON_SIZE);
+                            } else {
+                                images::show(ui, &tasks.images, icon, LIST_ICON_SIZE);
+                            }
+                            ui.selectable_label(selected, text)
+                        })
+                        .inner;
                     let resp = match entry.group {
                         SourceGroup::PrimeResurgence => {
                             let until = until.as_deref().unwrap_or_default();
@@ -213,7 +241,8 @@ impl RelicsPage {
     fn show_detail(
         &self,
         ui: &mut egui::Ui,
-        warframes: &[String],
+        tasks: &Tasks,
+        primes: &BTreeMap<String, PrimeKind>,
         chances: &mut ChanceSettings,
     ) -> Option<Nav> {
         let Some(name) = &self.selected else {
@@ -228,12 +257,9 @@ impl RelicsPage {
             .find(|r| &r.name == name)
             .map_or(SourceGroup::Standard, |r| self.source_group(r));
         ui.horizontal(|ui| {
-            match group.highlight() {
-                Some(highlight) => {
-                    ui.heading(RichText::new(name).color(theme::color(ui, highlight)))
-                }
-                None => ui.heading(name),
-            };
+            let icon = images::relic_icon_name(name, chances.refinement);
+            images::show(ui, &tasks.images, icon.as_deref(), HEADING_ICON_SIZE);
+            ui.heading(group.styled_name(ui, name).size(HEADING_TEXT_SIZE));
             if let Some(d) = self.detail.as_ref().filter(|d| &d.relic == name) {
                 if d.vaulted {
                     ui.weak("Vaulted")
@@ -319,9 +345,13 @@ impl RelicsPage {
                     let highlight = ui.visuals().selection.stroke.color;
                     egui::Grid::new("relic_contents")
                         .striped(true)
-                        .num_columns(6)
+                        // As tall as the icons, so every cell is centered beside them.
+                        .min_row_height(CONTENTS_ICON_SIZE)
+                        // The icons have a column of their own (see `item_cells`).
+                        .num_columns(7)
                         .spacing([16.0, 4.0])
                         .show(ui, |ui| {
+                            ui.label(""); // above the icons
                             ui.strong("Item");
                             ui.strong("Rarity");
                             for refinement in Refinement::ALL {
@@ -334,19 +364,8 @@ impl RelicsPage {
                             }
                             ui.end_row();
                             for item in &d.items {
-                                match warframe_for_part(&item.item, warframes) {
-                                    Some(w) => {
-                                        if ui
-                                            .link(&item.item)
-                                            .on_hover_text(format!("Open {w}"))
-                                            .clicked()
-                                        {
-                                            nav = Some(Nav::Warframe(w.clone()));
-                                        }
-                                    }
-                                    None => {
-                                        ui.label(&item.item);
-                                    }
+                                if let Some(clicked) = item_cells(ui, tasks, &item.item, primes) {
+                                    nav = Some(clicked);
                                 }
                                 ui.label(&item.rarity);
                                 for refinement in Refinement::ALL {
@@ -369,14 +388,10 @@ impl RelicsPage {
                     ui.add_space(8.0);
                     ui.group(|ui| {
                         ui.set_width(ui.available_width());
-                        egui::CollapsingHeader::new(
-                            RichText::new(format!("Where to farm ({})", d.sources.len()))
-                                .size(17.0)
-                                .strong(),
-                        )
-                        .id_salt("relic_sources")
-                        .default_open(true)
-                        .show(ui, |ui| {
+                        let title = RichText::new(format!("Where to farm ({})", d.sources.len()))
+                            .size(17.0)
+                            .strong();
+                        sections::expandable(ui, title, "relic_sources").show(ui, |ui| {
                             egui::Grid::new("relic_sources_grid")
                                 .striped(true)
                                 .num_columns(5)
@@ -433,6 +448,36 @@ impl RelicsPage {
                 }
             });
         nav
+    }
+}
+
+/// The icon and Item cells of the contents table. The icon gets its own grid column, so
+/// the grid centers it and every text cell of the row the same way. A part of a Prime in
+/// the Arsenal (`primes`) gets its icon and links to that Prime; anything else is plain
+/// text (with the icon's space kept, so names line up). Returns the Prime to open if the
+/// link was clicked.
+fn item_cells(
+    ui: &mut egui::Ui,
+    tasks: &Tasks,
+    item: &str,
+    primes: &BTreeMap<String, PrimeKind>,
+) -> Option<Nav> {
+    let prime = prime_of_part(item).filter(|p| primes.contains_key(p));
+    let icon = prime.as_ref().and_then(|p| {
+        let part = part_label(p, item)?;
+        tasks.images.part_icon_name(p, part)
+    });
+    images::show(ui, &tasks.images, icon.as_deref(), CONTENTS_ICON_SIZE);
+    match prime {
+        Some(p) => ui
+            .link(RichText::new(item).size(ICON_ROW_TEXT_SIZE))
+            .on_hover_text(format!("Open {p}"))
+            .clicked()
+            .then_some(Nav::Prime(p)),
+        None => {
+            ui.label(RichText::new(item).size(ICON_ROW_TEXT_SIZE));
+            None
+        }
     }
 }
 

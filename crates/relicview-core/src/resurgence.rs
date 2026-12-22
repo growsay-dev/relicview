@@ -1,15 +1,16 @@
 //! Prime Resurgence: Varzia's rotating stock of vaulted Primes at Maroo's Bazaar.
 //!
 //! Source: warframestat.us `vaultTrader` (live game state). Warframes are recognized by
-//! their internal path (`/Powersuits/`), and past rotations by the "M P V <names> Prime
-//! ... Pack" schedule entries.
+//! their internal path (`/Powersuits/`), weapons by matching their internal path to DE's
+//! export (see [`crate::recipes::PrimeWeapon`]), and past rotations by the "M P V <names>
+//! Prime ... Pack" schedule entries.
 //!
 //! Varzia's relics are ordinary relics under special internal names, e.g.
 //! `T4VoidProjectionSevagothHydroidVaultABronze` is Axi B10 (Intact). The trader data only
 //! has those internal names, so [`Resurgence::resolve_relics`] looks them up in the
 //! warframestat.us item database to get the real relic names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
 use jiff::Timestamp;
@@ -23,6 +24,10 @@ pub struct Resurgence {
     pub location: String,
     /// Featured Prime warframes, e.g. "Sevagoth Prime".
     pub warframes: Vec<String>,
+    /// Featured Prime weapons, e.g. "Ballistica Prime". Empty in rotations saved before
+    /// weapons were added.
+    #[serde(default)]
+    pub weapons: Vec<String>,
     /// Real names of the relics sold for Aya, e.g. "Axi B10 Relic". Empty until
     /// [`Resurgence::resolve_relics`] has run.
     pub relics: Vec<String>,
@@ -38,8 +43,12 @@ impl Resurgence {
         self.activation <= now && now < self.expiry
     }
 
-    pub fn has_warframe(&self, name: &str) -> bool {
-        self.warframes.iter().any(|w| w == name)
+    /// Whether a Prime warframe or weapon, e.g. "Volt Prime", is in this rotation.
+    pub fn has_prime(&self, name: &str) -> bool {
+        self.warframes
+            .iter()
+            .chain(&self.weapons)
+            .any(|p| p == name)
     }
 
     pub fn has_relic(&self, name: &str) -> bool {
@@ -118,9 +127,18 @@ struct RawScheduled {
     item: String,
 }
 
-/// Parse a `vaultTrader` response. `known_warframes` ("Volt Prime", ...) is used to read
-/// warframe names out of past rotations' pack names.
-pub fn parse(json: &str, known_warframes: &[String]) -> Result<Resurgence> {
+/// Parse a `vaultTrader` response.
+///
+/// - `known_warframes` ("Volt Prime", ...) is used to read warframe names out of past
+///   rotations' pack names.
+/// - `weapon_names` maps a Prime weapon's internal name, e.g.
+///   "/Lotus/Weapons/Tenno/Pistols/PrimeBallistica/PrimeBallistica", to its name. The
+///   trader calls weapons "Prime Ballistica", so their names come from here.
+pub fn parse(
+    json: &str,
+    known_warframes: &[String],
+    weapon_names: &HashMap<String, String>,
+) -> Result<Resurgence> {
     let raw: RawVault = serde_json::from_str(json)?;
 
     let mut warframes: Vec<String> = raw
@@ -130,6 +148,16 @@ pub fn parse(json: &str, known_warframes: &[String]) -> Result<Resurgence> {
         .map(|i| i.item.clone())
         .collect();
     warframes.dedup();
+
+    // A shop item's path has an extra "/StoreItems": "/Lotus/StoreItems/Weapons/..." is
+    // the weapon "/Lotus/Weapons/...".
+    let mut weapons: Vec<String> = raw
+        .inventory
+        .iter()
+        .filter_map(|i| weapon_names.get(&i.unique_name.replacen("/StoreItems/", "/", 1)))
+        .cloned()
+        .collect();
+    weapons.dedup();
 
     let mut relic_ids: Vec<String> = raw
         .inventory
@@ -154,6 +182,7 @@ pub fn parse(json: &str, known_warframes: &[String]) -> Result<Resurgence> {
         expiry: raw.expiry,
         location: raw.location,
         warframes,
+        weapons,
         relics: Vec::new(),
         relic_ids,
         last_seen,
@@ -221,8 +250,15 @@ mod tests {
     #[test]
     fn parses_live_sample() {
         let json = include_str!("../tests/data/vault_trader.json");
-        let mut r = parse(json, &known()).unwrap();
+        let weapon_names = HashMap::from([(
+            "/Lotus/Weapons/Tenno/Pistols/PrimeBallistica/PrimeBallistica".to_owned(),
+            "Ballistica Prime".to_owned(),
+        )]);
+        let mut r = parse(json, &known(), &weapon_names).unwrap();
         assert_eq!(r.warframes, ["Sevagoth Prime", "Hydroid Prime"]);
+        assert_eq!(r.weapons, ["Ballistica Prime"]);
+        assert!(r.has_prime("Ballistica Prime") && r.has_prime("Hydroid Prime"));
+        assert!(!r.has_prime("Volt Prime"));
         assert!(r.location.contains("Maroo"));
         // Nidus + Saryn were the previous rotation.
         assert_eq!(

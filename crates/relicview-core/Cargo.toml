@@ -13,6 +13,7 @@ clap = ["dep:clap"]
 [dependencies]
 anyhow.workspace = true
 jiff.workspace = true
+lzma-rs.workspace = true
 clap = { workspace = true, optional = true }
 directories.workspace = true
 figment.workspace = true

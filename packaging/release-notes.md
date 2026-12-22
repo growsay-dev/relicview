@@ -27,8 +27,9 @@ drops this comment; fill in "What's new" when reviewing the draft release.
   - Linux: `sha256sum -c SHA256SUMS --ignore-missing`
 - **What RelicView does and doesn't do.** It never reads, writes or scans Warframe's game
   files, memory or network traffic, and needs no Warframe account. It only downloads the
-  public drop tables and Prime Resurgence data from the community
-  [warframestat.us](https://warframestat.us) API, over HTTPS only, with limits on how
+  public drop tables, Prime Resurgence data and item pictures from the community
+  [warframestat.us](https://warframestat.us) services, and crafting recipes from
+  Digital Extremes' own public game data export, over HTTPS only, with limits on how
   much data it accepts. Your settings and the downloaded data stay on your computer.
 - **No admin rights.** Both installers install for the current user only. The Windows
   installer only adds RelicView's folder to *your* PATH if you check that option, and

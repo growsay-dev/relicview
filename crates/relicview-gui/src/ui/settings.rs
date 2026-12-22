@@ -1,7 +1,7 @@
 //! Preferences (saved in the database) and drop-data controls.
 
 use eframe::egui::{self, RichText};
-use relicview_core::Preferences;
+use relicview_core::{HISTORY_SIZES, Preferences};
 
 use super::DataState;
 use super::theme::{self, Highlight};
@@ -159,6 +159,46 @@ fn color_row(
     changed
 }
 
+/// Layout settings. Returns `true` when one changed.
+fn layout_section(ui: &mut egui::Ui, prefs: &mut Preferences) -> bool {
+    let mut changed = false;
+    ui.strong("Layout");
+    egui::Grid::new("layout")
+        .num_columns(2)
+        .spacing([16.0, 8.0])
+        .show(ui, |ui| {
+            ui.label("Expandable sections start");
+            ui.horizontal(|ui| {
+                ui.label("Closed");
+                changed |= toggle_switch(ui, &mut prefs.sections_start_open)
+                    .on_hover_text(
+                        "Whether sections like a part's relic list and a relic's \
+                         \"Where to farm\" start opened or closed",
+                    )
+                    .changed();
+                ui.label("Open");
+            });
+            ui.end_row();
+
+            ui.label("Back and Forward remember");
+            ui.horizontal(|ui| {
+                let size = egui::DragValue::new(&mut prefs.history_size)
+                    .range(HISTORY_SIZES)
+                    .speed(1.0);
+                changed |= ui
+                    .add(size)
+                    .on_hover_text(
+                        "How many places the Back button can return to. Drag or type a \
+                         number; lowering it forgets the oldest places.",
+                    )
+                    .changed();
+                ui.label("places");
+            });
+            ui.end_row();
+        });
+    changed
+}
+
 /// An on/off switch, like a phone settings toggle. `true` = knob on the right.
 fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     let size = ui.spacing().interact_size.y * egui::vec2(2.0, 1.0);
@@ -207,7 +247,7 @@ fn show(
 
         ui.strong("Preferred mission types");
         ui.label(
-            "Pick the mission types you like to run. Each warframe part then shows a \
+            "Pick the mission types you like to run. Each Prime part then shows a \
              \"preferred\" mission from these types next to the ideal one from any type.",
         );
         ui.add_space(4.0);
@@ -250,6 +290,12 @@ fn show(
         ui.add_space(16.0);
         ui.separator();
         if page.theme_section(ui, prefs) {
+            action = SettingsAction::PreferencesChanged;
+        }
+
+        ui.add_space(16.0);
+        ui.separator();
+        if layout_section(ui, prefs) {
             action = SettingsAction::PreferencesChanged;
         }
 
