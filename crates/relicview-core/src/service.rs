@@ -5,7 +5,9 @@ use anyhow::Result;
 use crate::api::{DropDataClient, WarframeStatClient};
 use crate::config::{AppConfig, AppDirs};
 use crate::db::Database;
-use crate::models::{DataInfo, DropEntry, Preferences, RelicDetail, RelicSummary, WarframePlan};
+use crate::models::{
+    DataInfo, DropEntry, Preferences, RelicDetail, RelicSummary, WarframePlan, WarframeSummary,
+};
 use crate::plan;
 
 const PREFERENCES_KEY: &str = "preferences";
@@ -120,6 +122,28 @@ impl RelicService {
         names.sort();
         names.dedup();
         Ok(names)
+    }
+
+    /// Every Prime warframe with how many of its parts can currently be farmed.
+    pub async fn warframe_summaries(&self) -> Result<Vec<WarframeSummary>> {
+        let names = self.warframes().await?;
+        let items: Vec<String> = self
+            .db
+            .relic_items_like("% Prime %")
+            .await?
+            .into_iter()
+            .filter(|i| plan::warframe_for_part(i, &names).is_some())
+            .collect();
+        let rows = self.db.relic_rewards_for_items(&items).await?;
+        let vaulted = self
+            .db
+            .relic_list()
+            .await?
+            .into_iter()
+            .filter(|(_, _, vaulted)| *vaulted)
+            .map(|(name, _, _)| name)
+            .collect();
+        Ok(plan::warframe_summaries(&names, &rows, &vaulted))
     }
 
     /// Relics for each of `warframe`'s parts, with the ideal and preferred mission for each.

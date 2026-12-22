@@ -47,8 +47,12 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// List Prime warframes found in the relic tables.
-    Warframes,
+    /// List Prime warframes found in the relic tables (vaulted ones marked).
+    Warframes {
+        /// Only warframes whose parts can all currently be farmed.
+        #[arg(long)]
+        farmable: bool,
+    },
     /// Show the relics for a warframe's parts and the best missions for them.
     Warframe {
         /// Warframe name, e.g. "Volt" or "Volt Prime" (case-insensitive).
@@ -135,11 +139,22 @@ async fn run() -> Result<()> {
                 RefreshOutcome::UpToDate(i) => println!("drop data is up to date ({})", i.hash),
             }
         }
-        Command::Warframes => {
+        Command::Warframes { farmable } => {
             let service = open_with_data(&cfg, &dirs).await?;
             let mut out = io::stdout().lock();
-            for name in service.warframes().await? {
-                writeln!(out, "{name}")?;
+            for w in service.warframe_summaries().await? {
+                if w.vaulted() && farmable {
+                    continue;
+                }
+                let tag = if w.vaulted() {
+                    format!(
+                        "  (vaulted: {}/{} parts farmable)",
+                        w.farmable_parts, w.total_parts
+                    )
+                } else {
+                    String::new()
+                };
+                writeln!(out, "{}{tag}", w.name)?;
             }
         }
         Command::Warframe { name, json } => {

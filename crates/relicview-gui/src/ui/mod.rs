@@ -243,7 +243,7 @@ impl eframe::App for RelicViewApp {
         let mut nav = None;
         match self.page {
             Page::Warframes => nav = self.warframes.show(ui, &self.tasks),
-            Page::Relics => nav = self.relics.show(ui, &self.tasks, &self.warframes.list),
+            Page::Relics => nav = self.relics.show(ui, &self.tasks, &self.warframes.names),
             Page::Search => {
                 egui::CentralPanel::default().show(ui, |ui| self.search.show(ui, &self.tasks));
             }

@@ -166,6 +166,24 @@ pub struct PartPlan {
     pub preferred: Option<FarmOption>,
 }
 
+/// A Prime warframe in the warframe list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WarframeSummary {
+    /// e.g. "Volt Prime".
+    pub name: String,
+    /// Parts with at least one relic that a current mission drops.
+    pub farmable_parts: usize,
+    pub total_parts: usize,
+}
+
+impl WarframeSummary {
+    /// Vaulted: at least one part can't currently be farmed, so the set can't be completed
+    /// without trading.
+    pub fn vaulted(&self) -> bool {
+        self.farmable_parts < self.total_parts
+    }
+}
+
 // ---- Relics ------------------------------------------------------------------------
 
 /// A relic in the relic list.

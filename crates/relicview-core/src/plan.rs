@@ -6,12 +6,12 @@
 //! Ties go to the faster reward: no rotation (end of mission), then A, B, C.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::db::{RelicRewardRow, RelicSourceRow};
 use crate::models::{
     FarmOption, MissionOption, PartPlan, Preferences, REFINEMENTS, RelicDetail, RelicItem,
-    RelicOption, RelicSummary, WarframePlan,
+    RelicOption, RelicSummary, WarframePlan, WarframeSummary,
 };
 
 /// Part suffixes after "<Name> Prime ", in display order.
@@ -36,6 +36,36 @@ pub fn warframe_from_neuroptics(item: &str) -> Option<String> {
 pub fn part_label<'a>(warframe: &str, item: &'a str) -> Option<&'a str> {
     let rest = item.strip_prefix(warframe)?.strip_prefix(' ')?;
     WARFRAME_PARTS.contains(&rest).then_some(rest)
+}
+
+/// Farmable vs total parts for each warframe in `warframes`.
+/// `rows` are relic contents (any refinement); `vaulted_relics` holds relics no current
+/// mission drops.
+pub fn warframe_summaries(
+    warframes: &[String],
+    rows: &[RelicRewardRow],
+    vaulted_relics: &HashSet<String>,
+) -> Vec<WarframeSummary> {
+    warframes
+        .iter()
+        .map(|w| {
+            let mut parts: BTreeSet<&str> = BTreeSet::new();
+            let mut farmable: BTreeSet<&str> = BTreeSet::new();
+            for r in rows {
+                if let Some(part) = part_label(w, &r.item) {
+                    parts.insert(part);
+                    if !vaulted_relics.contains(&r.relic) {
+                        farmable.insert(part);
+                    }
+                }
+            }
+            WarframeSummary {
+                name: w.clone(),
+                farmable_parts: farmable.len(),
+                total_parts: parts.len(),
+            }
+        })
+        .collect()
 }
 
 /// If `item` is a part of one of `warframes` (e.g. "Volt Prime Chassis Blueprint"),
@@ -441,6 +471,44 @@ mod tests {
             Some(&warframes[0])
         );
         assert_eq!(warframe_for_part("Forma Blueprint", &warframes), None);
+    }
+
+    #[test]
+    fn warframe_vaulted_when_any_part_unfarmable() {
+        let rows = [
+            reward(
+                "Lith V1 Relic",
+                "Intact",
+                "Volt Prime Blueprint",
+                "Rare",
+                2.0,
+            ),
+            reward(
+                "Axi V2 Relic",
+                "Intact",
+                "Volt Prime Chassis Blueprint",
+                "Rare",
+                2.0,
+            ),
+            reward(
+                "Lith V1 Relic",
+                "Intact",
+                "Mag Prime Blueprint",
+                "Rare",
+                2.0,
+            ),
+        ];
+        let vaulted: HashSet<String> = ["Axi V2 Relic".to_string()].into();
+        let names = vec!["Mag Prime".to_string(), "Volt Prime".to_string()];
+        let s = warframe_summaries(&names, &rows, &vaulted);
+        assert_eq!(
+            (s[0].farmable_parts, s[0].total_parts, s[0].vaulted()),
+            (1, 1, false)
+        );
+        assert_eq!(
+            (s[1].farmable_parts, s[1].total_parts, s[1].vaulted()),
+            (1, 2, true)
+        );
     }
 
     #[test]

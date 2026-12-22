@@ -15,6 +15,9 @@ quick lookups and scripting.
   - which relics are vaulted, meaning no current mission drops them
   - the **ideal** mission: the best place to farm, of any mission type
   - the **preferred** mission: the best place among the mission types you like to run
+
+  A Prime counts as vaulted when at least one part has no farmable relic. Vaulted
+  Primes are greyed out in the list, and **Hide vaulted** hides them.
 - **Relic pages.** Browse every relic: everything it can drop with the chance at each
   refinement (Intact, Exceptional, Flawless, Radiant), whether it's vaulted, the ideal
   and preferred mission, and every mission that drops it. Relics and warframe parts link
@@ -70,7 +73,7 @@ messages to stderr, so it can be piped (`--json` for machine-readable output).
 ```
 relicview-cli warframe volt              # parts, relics, ideal and preferred missions
 relicview-cli warframe volt --json
-relicview-cli warframes                  # list Prime warframes
+relicview-cli warframes --farmable       # list Prime warframes (omit --farmable to include vaulted)
 relicview-cli relic "Axi A6"             # relic contents and where to farm it
 relicview-cli relics --farmable          # list relics (omit --farmable to include vaulted)
 relicview-cli prefs set survival capture # preferred mission types (prefs show / clear)

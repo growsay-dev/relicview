@@ -9,7 +9,7 @@ use std::sync::mpsc::Sender;
 use eframe::egui;
 use relicview_core::{
     DataInfo, Preferences, RefreshOutcome, RelicDetail, RelicService, RelicSummary, SearchResult,
-    WarframePlan,
+    WarframePlan, WarframeSummary,
 };
 use tokio::runtime::Handle;
 
@@ -17,7 +17,7 @@ use tokio::runtime::Handle;
 pub enum Event {
     DataInfo(anyhow::Result<Option<DataInfo>>),
     Refreshed(anyhow::Result<RefreshOutcome>),
-    Warframes(anyhow::Result<Vec<String>>),
+    Warframes(anyhow::Result<Vec<WarframeSummary>>),
     Plan {
         warframe: String,
         result: anyhow::Result<WarframePlan>,
@@ -66,7 +66,7 @@ impl Tasks {
     }
 
     pub fn load_warframes(&self) {
-        self.run(|s| async move { Event::Warframes(s.warframes().await) });
+        self.run(|s| async move { Event::Warframes(s.warframe_summaries().await) });
     }
 
     pub fn load_plan(&self, warframe: String) {

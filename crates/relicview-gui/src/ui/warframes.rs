@@ -1,7 +1,7 @@
 //! Warframe page: pick a Prime warframe, see the relics for each part and where to farm them.
 
 use eframe::egui::{self, RichText};
-use relicview_core::{FarmOption, PartPlan, RelicOption, WarframePlan};
+use relicview_core::{FarmOption, PartPlan, RelicOption, WarframePlan, WarframeSummary};
 
 use super::format;
 use super::nav::Nav;
@@ -9,8 +9,11 @@ use super::tasks::Tasks;
 
 #[derive(Default)]
 pub struct WarframesPage {
-    pub list: Vec<String>,
+    list: Vec<WarframeSummary>,
+    /// Just the names, for linking from other pages.
+    pub names: Vec<String>,
     filter: String,
+    hide_vaulted: bool,
     pub selected: Option<String>,
     plan: Option<WarframePlan>,
     loading: bool,
@@ -27,10 +30,11 @@ impl WarframesPage {
         }
     }
 
-    pub fn on_list(&mut self, list: Vec<String>, tasks: &Tasks) {
+    pub fn on_list(&mut self, list: Vec<WarframeSummary>, tasks: &Tasks) {
+        self.names = list.iter().map(|w| w.name.clone()).collect();
         self.list = list;
         if let Some(sel) = &self.selected
-            && !self.list.contains(sel)
+            && !self.names.contains(sel)
         {
             self.selected = None;
             self.plan = None;
@@ -62,7 +66,7 @@ impl WarframesPage {
             return;
         }
         let wanted = normalize(name);
-        let Some(found) = self.list.iter().find(|n| normalize(n) == wanted).cloned() else {
+        let Some(found) = self.names.iter().find(|n| normalize(n) == wanted).cloned() else {
             self.error = Some(format!("no Prime warframe named `{name}`"));
             return;
         };
@@ -100,6 +104,10 @@ impl WarframesPage {
     fn show_list(&mut self, ui: &mut egui::Ui, tasks: &Tasks) {
         ui.add_space(6.0);
         ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter warframes"));
+        ui.checkbox(&mut self.hide_vaulted, "Hide vaulted")
+            .on_hover_text(
+                "Hide Primes with at least one part that no current mission drops a relic for",
+            );
         ui.add_space(4.0);
         let filter = self.filter.trim().to_lowercase();
         let mut clicked = None;
@@ -107,14 +115,25 @@ impl WarframesPage {
             if self.list.is_empty() {
                 ui.weak("No warframes yet. Drop data is downloading…");
             }
-            for name in self
-                .list
-                .iter()
-                .filter(|n| n.to_lowercase().contains(&filter))
-            {
-                let selected = self.selected.as_ref() == Some(name);
-                if ui.selectable_label(selected, name.as_str()).clicked() && !selected {
-                    clicked = Some(name.clone());
+            let visible = self.list.iter().filter(|w| {
+                !(self.hide_vaulted && w.vaulted()) && w.name.to_lowercase().contains(&filter)
+            });
+            for w in visible {
+                let selected = self.selected.as_ref() == Some(&w.name);
+                let text = if w.vaulted() {
+                    RichText::new(&w.name).weak()
+                } else {
+                    RichText::new(&w.name)
+                };
+                let mut resp = ui.selectable_label(selected, text);
+                if w.vaulted() {
+                    resp = resp.on_hover_text(format!(
+                        "Vaulted: {} of {} parts farmable",
+                        w.farmable_parts, w.total_parts
+                    ));
+                }
+                if resp.clicked() && !selected {
+                    clicked = Some(w.name.clone());
                 }
             }
         });

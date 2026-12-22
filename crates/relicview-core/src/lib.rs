@@ -16,6 +16,6 @@ pub mod args;
 pub use config::{AppConfig, AppDirs};
 pub use models::{
     DataInfo, DropEntry, FarmOption, MissionOption, PartPlan, Preferences, REFINEMENTS,
-    RelicDetail, RelicItem, RelicOption, RelicSummary, WarframePlan,
+    RelicDetail, RelicItem, RelicOption, RelicSummary, WarframePlan, WarframeSummary,
 };
 pub use service::{RefreshOutcome, RelicService, SearchResult, Source};
