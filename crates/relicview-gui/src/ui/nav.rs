@@ -120,7 +120,7 @@ fn row(
         painter.rect_filled(rect.shrink2(vec2(4.0, 2.0)), 6.0, visuals.weak_bg_fill);
     }
     let color = visuals.fg_stroke.color;
-    // Icon centred in the collapsed width, so it stays put while the panel animates.
+    // Icon centered in the collapsed width, so it stays put while the panel animates.
     let icon_center = pos2(rect.left() + COLLAPSED_WIDTH / 2.0, rect.center().y);
     icons::paint(
         &painter,

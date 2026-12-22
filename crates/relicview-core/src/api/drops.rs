@@ -259,8 +259,8 @@ mod tests {
 
     #[test]
     fn relic_rarities_come_from_the_intact_chances_not_the_labels() {
-        // Neo A17 as the data has it: Commons labelled "Uncommon", and at Radiant the
-        // Rare labelled "Uncommon" too.
+        // Neo A17 as the data has it: Commons labeled "Uncommon", and at Radiant the
+        // Rare labeled "Uncommon" too.
         let json = r#"{"missionRewards": {}, "relics": [
           {"tier": "Neo", "relicName": "A17", "state": "Intact", "rewards": [
             {"itemName": "Afentis Prime Blueprint", "rarity": "Rare", "chance": 2},

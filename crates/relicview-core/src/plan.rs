@@ -27,7 +27,7 @@ pub const WARFRAME_PARTS: &[&str] = &[
 ];
 
 /// "Volt Prime Neuroptics Blueprint" -> Some("Volt Prime") if it's a warframe part name.
-/// Warframes are recognised by having a Neuroptics part (weapons and archwings don't).
+/// Warframes are recognized by having a Neuroptics part (weapons and archwings don't).
 pub fn warframe_from_neuroptics(item: &str) -> Option<String> {
     let (name, _) = item.split_once(" Prime Neuroptics")?;
     Some(format!("{name} Prime"))

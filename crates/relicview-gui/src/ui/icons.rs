@@ -1,5 +1,5 @@
 //! Placeholder icons drawn with egui's painter (no image files). Each fits a square rect
-//! and is drawn in one colour, so it follows the theme and selection state.
+//! and is drawn in one color, so it follows the theme and selection state.
 
 use std::f32::consts::TAU;
 

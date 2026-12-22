@@ -1,6 +1,6 @@
 //! Prime Resurgence: Varzia's rotating stock of vaulted Primes at Maroo's Bazaar.
 //!
-//! Source: warframestat.us `vaultTrader` (live game state). Warframes are recognised by
+//! Source: warframestat.us `vaultTrader` (live game state). Warframes are recognized by
 //! their internal path (`/Powersuits/`), and past rotations by the "M P V <names> Prime
 //! ... Pack" schedule entries.
 //!

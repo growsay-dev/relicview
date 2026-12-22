@@ -1,7 +1,7 @@
 //! Relic item rarity (Common / Uncommon / Rare), worked out from the drop chances.
 //!
 //! The drop data's own `rarity` labels for relic contents can't be trusted: every
-//! Common item is labelled "Uncommon", and at Radiant the Rare item is labelled
+//! Common item is labeled "Uncommon", and at Radiant the Rare item is labeled
 //! "Uncommon" too. It looks like the source picks the label from the chance at each
 //! refinement, not from the item's slot in the relic.
 //!

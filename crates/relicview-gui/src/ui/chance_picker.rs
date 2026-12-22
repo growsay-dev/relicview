@@ -1,7 +1,7 @@
 //! The "Refinement" and "Players" dropdowns shown on pages with relic drop chances.
 //!
 //! The choices are saved preferences ([`ChanceSettings`]) shared by all pages: changing
-//! one on a page changes it everywhere. The squad maths is in [`relicview_core::squad`].
+//! one on a page changes it everywhere. The squad math is in [`relicview_core::squad`].
 
 use eframe::egui;
 use relicview_core::squad::{MAX_PLAYERS, MIN_PLAYERS};

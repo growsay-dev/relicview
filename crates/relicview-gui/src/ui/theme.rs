@@ -1,9 +1,9 @@
-//! Light/dark theme and the Prime Resurgence highlight colour.
+//! Light/dark theme and the Prime Resurgence highlight color.
 
 use eframe::egui::{self, Color32, Id, Theme, Visuals};
 use relicview_core::Preferences;
 
-/// The automatic Prime Resurgence colour: gold, brighter on dark backgrounds and deeper on
+/// The automatic Prime Resurgence color: gold, brighter on dark backgrounds and deeper on
 /// light ones so it stays readable.
 pub fn auto_gold(dark_mode: bool) -> Color32 {
     if dark_mode {
@@ -17,7 +17,7 @@ fn custom_color_id() -> Id {
     Id::unique("relicview_resurgence_color")
 }
 
-/// Apply the saved theme and colour. Call once per frame, before drawing.
+/// Apply the saved theme and color. Call once per frame, before drawing.
 pub fn apply(ctx: &egui::Context, prefs: &Preferences) {
     let theme = if prefs.light_mode {
         Theme::Light
@@ -35,7 +35,7 @@ pub fn apply(ctx: &egui::Context, prefs: &Preferences) {
     ctx.data_mut(|d| d.insert_temp(custom_color_id(), custom));
 }
 
-/// Colour for things in the current Prime Resurgence: the user's custom colour, or the
+/// Color for things in the current Prime Resurgence: the user's custom color, or the
 /// automatic gold for the current theme.
 pub fn resurgence(ui: &egui::Ui) -> Color32 {
     ui.ctx()
@@ -48,7 +48,7 @@ fn auto_for(visuals: &Visuals) -> Color32 {
     auto_gold(visuals.dark_mode)
 }
 
-/// "#F2C254", "f2c254" or " #f2c254 " -> the colour. Exactly six hex digits.
+/// "#F2C254", "f2c254" or " #f2c254 " -> the color. Exactly six hex digits.
 pub fn parse_hex(s: &str) -> Option<Color32> {
     let s = s.trim();
     let digits = s.strip_prefix('#').unwrap_or(s);
@@ -59,7 +59,7 @@ pub fn parse_hex(s: &str) -> Option<Color32> {
     Some(Color32::from_rgb(byte(0)?, byte(2)?, byte(4)?))
 }
 
-/// Colour -> "#F2C254".
+/// Color -> "#F2C254".
 pub fn to_hex(c: Color32) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
 }

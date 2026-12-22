@@ -31,7 +31,7 @@ drops this comment; fill in "What's new" when reviewing the draft release.
   [warframestat.us](https://warframestat.us) API, over HTTPS only, with limits on how
   much data it accepts. Your settings and the downloaded data stay on your computer.
 - **No admin rights.** Both installers install for the current user only. The Windows
-  installer only adds RelicView's folder to *your* PATH if you tick that option, and
+  installer only adds RelicView's folder to *your* PATH if you check that option, and
   removes exactly that entry when uninstalled.
 - **Reporting a problem.** If you find a security issue, please open an issue on this
   repository (without exploit details) or contact the maintainer through GitHub.

@@ -19,7 +19,7 @@ quick lookups and scripting.
   - the **preferred** mission: the best place among the mission types you like to run
 
   A Prime counts as vaulted when at least one part has no farmable relic. Vaulted
-  Primes are greyed out in the list, and **Hide vaulted** hides them.
+  Primes are grayed out in the list, and **Hide vaulted** hides them.
 - **Relic pages.** Browse every relic: everything it can drop with the chance at each
   refinement (Intact, Exceptional, Flawless, Radiant), whether it's vaulted, the ideal
   and preferred mission, and every mission that drops it. Relics and warframe parts link
@@ -40,7 +40,7 @@ quick lookups and scripting.
   pages show each relic's chance at that refinement and choose the ideal and preferred
   missions with it, since refining makes Commons less likely and Uncommons and Rares more
   likely. Relic pages list all four refinements and highlight the chosen one.
-- **Mission preferences.** Tick the mission types you enjoy (Survival, Capture, Defense…)
+- **Mission preferences.** Check the mission types you enjoy (Survival, Capture, Defense…)
   and RelicView remembers them.
 - **Search.** Look up any relic, item or mission across all drop tables.
 - **Rotation help.** Hover over a mission's rotation (A, B, C or end of mission) to see
@@ -50,7 +50,7 @@ quick lookups and scripting.
   pages they come from. Where the wiki doesn't say what decides a rotation (some
   Assassination, Skirmish and Circuit tables), RelicView says so rather than guessing.
 - **Theme.** Switch between dark and light mode in Settings, and pick your own Prime
-  Resurgence highlight colour as a hex code (e.g. `#F2C254`), or leave it on
+  Resurgence highlight color as a hex code (e.g. `#F2C254`), or leave it on
   **Automatic** for a gold that suits the theme.
 - **Works offline.** Drop tables are kept locally and refreshed automatically when
   Digital Extremes publishes new ones. The last Prime Resurgence rotation is cached too,
@@ -99,7 +99,7 @@ Start RelicView from your app menu, or from a terminal to open it straight on a 
 
 On first launch RelicView downloads the drop tables (a few seconds). Then:
 
-1. Open **Settings** and tick the mission types you like to run.
+1. Open **Settings** and check the mission types you like to run.
 2. Open **Arsenal** and pick a Prime, or **Relics** and pick a relic.
 
 The sidebar collapses to icons with the ☰ button at its top; the icons still switch
@@ -148,7 +148,7 @@ cached Prime Resurgence rotation are stored in a local SQLite database:
 ### Window placement
 
 The app window always has the app ID / window class `relicview` and the title `RelicView`, so
-window managers and window-position scripts can recognise it. The app doesn't save its own
+window managers and window-position scripts can recognize it. The app doesn't save its own
 window position, so it won't conflict with tools that do. `--x`/`--y` work on Windows and
 X11; on Wayland the compositor decides where windows go.
 

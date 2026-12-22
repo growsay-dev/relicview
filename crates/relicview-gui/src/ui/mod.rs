@@ -292,7 +292,7 @@ impl RelicViewApp {
                 .animate_bool_with_time(egui::Id::unique("sidebar_expanded"), expanded, 0.15);
         let width = nav::COLLAPSED_WIDTH + (nav::EXPANDED_WIDTH - nav::COLLAPSED_WIDTH) * t;
         // No horizontal padding: the sidebar lays out its rows edge to edge so the icons
-        // stay centred in the collapsed width.
+        // stay centered in the collapsed width.
         let frame =
             egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(0, 4));
         let action = egui::Panel::left("nav")

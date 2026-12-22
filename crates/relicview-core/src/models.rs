@@ -113,19 +113,19 @@ pub struct Preferences {
     /// Show only icons in the app's navigation sidebar.
     #[serde(default)]
     pub sidebar_collapsed: bool,
-    /// "Hide vaulted" ticked on the Warframes page.
+    /// "Hide vaulted" checked on the Warframes page.
     #[serde(default)]
     pub hide_vaulted_warframes: bool,
-    /// "Hide vaulted" ticked on the Relics page.
+    /// "Hide vaulted" checked on the Relics page.
     #[serde(default)]
     pub hide_vaulted_relics: bool,
     /// Light background theme instead of dark.
     #[serde(default)]
     pub light_mode: bool,
-    /// Pick the Prime Resurgence highlight colour automatically (a gold suited to the theme).
+    /// Pick the Prime Resurgence highlight color automatically (a gold suited to the theme).
     #[serde(default = "yes")]
     pub resurgence_color_auto: bool,
-    /// Custom Prime Resurgence highlight colour, "#RRGGBB", used when
+    /// Custom Prime Resurgence highlight color, "#RRGGBB", used when
     /// `resurgence_color_auto` is off.
     #[serde(default)]
     pub resurgence_color: Option<String>,

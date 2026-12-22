@@ -64,7 +64,7 @@ mod tests {
     }
 
     #[test]
-    fn recognises_relic_places() {
+    fn recognizes_relic_places() {
         assert!(is_relic_place("Axi A6 Relic"));
         assert!(is_relic_place("Axi A6 Relic (Radiant)"));
         assert!(!is_relic_place("Earth/Mantle (Excavation), Rotation A"));

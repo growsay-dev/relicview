@@ -16,14 +16,14 @@ pub enum SettingsAction {
 /// State the Settings page keeps between frames.
 #[derive(Default)]
 pub struct SettingsPage {
-    /// What's typed in the colour box; saved only once it's a valid colour.
+    /// What's typed in the color box; saved only once it's a valid color.
     hex: String,
     /// `hex` has been filled in from the preferences.
     hex_loaded: bool,
 }
 
 impl SettingsPage {
-    /// Saved preferences arrived: show their colour, not the defaults'.
+    /// Saved preferences arrived: show their color, not the defaults'.
     pub fn on_preferences_loaded(&mut self) {
         self.hex_loaded = false;
     }
@@ -55,9 +55,9 @@ impl SettingsPage {
                 });
                 ui.end_row();
 
-                ui.label("Prime Resurgence colour");
+                ui.label("Prime Resurgence color");
                 ui.horizontal(|ui| {
-                    // The automatic colour depends on the theme, which may have just changed.
+                    // The automatic color depends on the theme, which may have just changed.
                     let auto_hex = theme::to_hex(theme::auto_gold(!prefs.light_mode));
                     if !self.hex_loaded {
                         self.hex = prefs.resurgence_color.clone().unwrap_or(auto_hex.clone());
@@ -69,7 +69,7 @@ impl SettingsPage {
                         .changed()
                     {
                         if !prefs.resurgence_color_auto {
-                            // Start the custom colour from the one currently shown.
+                            // Start the custom color from the one currently shown.
                             let start = prefs.resurgence_color.clone().unwrap_or(auto_hex.clone());
                             self.hex = start.clone();
                             prefs.resurgence_color = Some(start);
@@ -100,7 +100,7 @@ impl SettingsPage {
                         }
                     }
 
-                    // Swatch: the colour that is (or would be) used.
+                    // Swatch: the color that is (or would be) used.
                     let preview = valid.unwrap_or_else(|| theme::resurgence(ui));
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
@@ -114,7 +114,7 @@ impl SettingsPage {
                     if !auto && valid.is_none() {
                         ui.colored_label(
                             ui.visuals().error_fg_color,
-                            "Use a hex colour like #F2C254",
+                            "Use a hex color like #F2C254",
                         );
                     }
                 });
