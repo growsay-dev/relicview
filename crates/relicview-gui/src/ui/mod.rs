@@ -199,10 +199,11 @@ impl RelicViewApp {
     /// When the current rotation ends, drop it and ask for the next one (at most every
     /// 10 minutes, in case the API hasn't caught up yet).
     fn check_resurgence_expiry(&mut self, ctx: &egui::Context) {
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         if let Some(r) = &self.resurgence {
             if now < r.expiry {
-                let left = (r.expiry - now).to_std().unwrap_or_default();
+                let left =
+                    std::time::Duration::try_from(r.expiry.duration_since(now)).unwrap_or_default();
                 ctx.request_repaint_after(left.min(std::time::Duration::from_secs(3600)));
                 return;
             }

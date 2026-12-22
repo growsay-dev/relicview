@@ -1,7 +1,7 @@
-use std::time::Duration;
-
 use anyhow::Result;
 use reqwest::Client;
+
+use super::http;
 
 use crate::config::ApiConfig;
 use crate::models::DropEntry;
@@ -17,16 +17,8 @@ pub struct WarframeStatClient {
 
 impl WarframeStatClient {
     pub fn new(cfg: &ApiConfig) -> Result<Self> {
-        let http = Client::builder()
-            .user_agent(concat!(
-                env!("CARGO_PKG_NAME"),
-                "/",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .timeout(Duration::from_secs(cfg.timeout_secs))
-            .build()?;
         Ok(Self {
-            http,
+            http: http::client(cfg.timeout_secs)?,
             base_url: cfg.base_url.trim_end_matches('/').to_owned(),
             resurgence_path: cfg.resurgence_path.clone(),
         })
@@ -36,14 +28,7 @@ impl WarframeStatClient {
     /// [`crate::resurgence::parse`]; kept raw so it can be cached as-is).
     pub async fn vault_trader(&self) -> Result<String> {
         let url = format!("{}{}", self.base_url, self.resurgence_path);
-        Ok(self
-            .http
-            .get(url)
-            .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?)
+        http::get_text(&self.http, &url, http::MAX_SMALL_BYTES).await
     }
 
     /// Items whose internal name (`uniqueName`) contains `term`, as raw JSON. Used to find
@@ -55,28 +40,13 @@ impl WarframeStatClient {
             "unexpected item search term `{term}`"
         );
         let url = format!("{}/items/search/{term}?by=uniqueName", self.base_url);
-        Ok(self
-            .http
-            .get(url)
-            .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?)
+        http::get_text(&self.http, &url, http::MAX_SMALL_BYTES).await
     }
 
     /// Search drop tables by relic, item or mission name, e.g. "Axi A6".
     pub async fn search_drops(&self, query: &str) -> Result<Vec<DropEntry>> {
         let url = format!("{}/drops/search/{}", self.base_url, urlencode(query));
-        let drops = self
-            .http
-            .get(url)
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<Vec<DropEntry>>()
-            .await?;
-        Ok(drops)
+        http::get_json(&self.http, &url, http::MAX_SMALL_BYTES).await
     }
 }
 
@@ -84,9 +54,8 @@ impl WarframeStatClient {
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
+            // '.' is encoded too, so a query of ".." can't become a "go up" path segment.
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'~' => (b as char).to_string(),
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -100,6 +69,7 @@ mod tests {
     fn encodes_spaces_and_symbols() {
         assert_eq!(urlencode("Axi A6"), "Axi%20A6");
         assert_eq!(urlencode("a/b"), "a%2Fb");
+        assert_eq!(urlencode(".."), "%2E%2E");
     }
 
     /// Hits the real API, so it's skipped by default. Run with `cargo test -- --ignored`.

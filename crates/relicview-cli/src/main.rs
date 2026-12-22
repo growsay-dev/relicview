@@ -209,9 +209,9 @@ async fn run() -> Result<()> {
                 }
                 (false, None) => writeln!(out, "no Prime Resurgence rotation is active")?,
                 (false, Some(r)) => {
-                    let local = |t: chrono::DateTime<chrono::Utc>| {
-                        t.with_timezone(&chrono::Local)
-                            .format("%a %b %-d %Y, %H:%M")
+                    let local = |t: jiff::Timestamp| {
+                        t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                            .strftime("%a %b %-d %Y, %H:%M")
                             .to_string()
                     };
                     writeln!(

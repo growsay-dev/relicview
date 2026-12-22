@@ -1,6 +1,7 @@
 //! Text for missions and chances, shared by the pages.
 
-use chrono::{DateTime, Local, Utc};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use relicview_core::rotations;
 use relicview_core::{FarmOption, MissionOption};
 
@@ -17,15 +18,17 @@ pub fn mission_hint(m: &MissionOption) -> String {
 }
 
 /// In the user's time zone, e.g. "Thu Jan 7, 12:20".
-pub fn local_time(t: DateTime<Utc>) -> String {
-    t.with_timezone(&Local)
-        .format("%a %b %-d, %H:%M")
+pub fn local_time(t: Timestamp) -> String {
+    t.to_zoned_datetime(TimeZone::system())
+        .strftime("%a %b %-d, %H:%M")
         .to_string()
 }
 
 /// Calendar date in the user's time zone, e.g. "2026-11-26".
-pub fn local_date(t: DateTime<Utc>) -> String {
-    t.with_timezone(&Local).format("%Y-%m-%d").to_string()
+pub fn local_date(t: Timestamp) -> String {
+    t.to_zoned_datetime(TimeZone::system())
+        .strftime("%Y-%m-%d")
+        .to_string()
 }
 
 pub fn percent(p: f64) -> String {

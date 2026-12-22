@@ -12,13 +12,13 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Resurgence {
-    pub activation: DateTime<Utc>,
-    pub expiry: DateTime<Utc>,
+    pub activation: Timestamp,
+    pub expiry: Timestamp,
     /// Where Varzia is, e.g. "Maroo's Bazaar (Mars)".
     pub location: String,
     /// Featured Prime warframes, e.g. "Sevagoth Prime".
@@ -30,11 +30,11 @@ pub struct Resurgence {
     /// "T4VoidProjectionSevagothHydroidVaultA".
     pub relic_ids: Vec<String>,
     /// For each warframe seen in an earlier rotation: when its latest one ended.
-    pub last_seen: BTreeMap<String, DateTime<Utc>>,
+    pub last_seen: BTreeMap<String, Timestamp>,
 }
 
 impl Resurgence {
-    pub fn is_active(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_active(&self, now: Timestamp) -> bool {
         self.activation <= now && now < self.expiry
     }
 
@@ -93,8 +93,8 @@ impl Resurgence {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawVault {
-    activation: DateTime<Utc>,
-    expiry: DateTime<Utc>,
+    activation: Timestamp,
+    expiry: Timestamp,
     #[serde(default)]
     location: String,
     #[serde(default)]
@@ -114,7 +114,7 @@ struct RawItem {
 
 #[derive(Deserialize)]
 struct RawScheduled {
-    expiry: DateTime<Utc>,
+    expiry: Timestamp,
     item: String,
 }
 
@@ -141,7 +141,7 @@ pub fn parse(json: &str, known_warframes: &[String]) -> Result<Resurgence> {
     relic_ids.dedup();
 
     // Past rotations: packs that expired before this rotation started.
-    let mut last_seen: BTreeMap<String, DateTime<Utc>> = BTreeMap::new();
+    let mut last_seen: BTreeMap<String, Timestamp> = BTreeMap::new();
     for s in raw.schedule.iter().filter(|s| s.expiry <= raw.activation) {
         for w in pack_warframes(&s.item, known_warframes) {
             let e = last_seen.entry(w.clone()).or_insert(s.expiry);
@@ -226,8 +226,8 @@ mod tests {
         assert!(r.location.contains("Maroo"));
         // Nidus + Saryn were the previous rotation.
         assert_eq!(
-            r.last_seen["Nidus Prime"].to_rfc3339(),
-            "2026-11-26T19:00:00+00:00"
+            r.last_seen["Nidus Prime"].to_string(),
+            "2026-11-26T19:00:00Z"
         );
         assert!(
             !r.last_seen.contains_key("Sevagoth Prime"),

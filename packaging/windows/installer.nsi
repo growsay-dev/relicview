@@ -86,7 +86,8 @@ Section "Add relicview-cli to PATH" SecPath
     DetailPrint "PATH is too long to edit safely; add $INSTDIR to PATH manually."
     Goto done
   ${EndIf}
-  ${StrStr} $2 "$0;" "$INSTDIR;"
+  ; Match whole entries only (";entry;"), so C:\...\RelicView2 doesn't count as ours.
+  ${StrStr} $2 ";$0;" ";$INSTDIR;"
   ${If} $2 == ""
     ${If} $0 == ""
       WriteRegExpandStr HKCU "Environment" "Path" "$INSTDIR"
@@ -115,9 +116,18 @@ Section "Uninstall"
     ReadRegStr $1 HKCU "Environment" "Path"
     StrLen $2 $1
     ${If} $2 < ${PATH_SAFE_LEN}
-      ${UnStrRep} $1 "$1" ";$INSTDIR" ""
-      ${UnStrRep} $1 "$1" "$INSTDIR;" ""
-      ${UnStrRep} $1 "$1" "$INSTDIR" ""
+      ; Remove whole entries only: wrap in ";", replace ";entry;" with ";", unwrap.
+      ; (A plain substring replace would also cut into e.g. C:\...\RelicView2.)
+      StrCpy $1 ";$1;"
+      ${UnStrRep} $1 "$1" ";$INSTDIR;" ";"
+      StrCpy $3 $1 1
+      ${If} $3 == ";"
+        StrCpy $1 $1 "" 1
+      ${EndIf}
+      StrCpy $3 $1 "" -1
+      ${If} $3 == ";"
+        StrCpy $1 $1 -1
+      ${EndIf}
       WriteRegExpandStr HKCU "Environment" "Path" "$1"
       SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
     ${EndIf}

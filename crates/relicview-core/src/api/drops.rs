@@ -1,10 +1,11 @@
 //! Client for the full drop-table dump at drops.warframestat.us.
 
 use std::collections::{BTreeMap, HashMap};
-use std::time::Duration;
 
 use anyhow::Result;
 use reqwest::Client;
+
+use super::http;
 use serde::Deserialize;
 
 use crate::config::ApiConfig;
@@ -18,16 +19,8 @@ pub struct DropDataClient {
 
 impl DropDataClient {
     pub fn new(cfg: &ApiConfig) -> Result<Self> {
-        let http = Client::builder()
-            .user_agent(concat!(
-                env!("CARGO_PKG_NAME"),
-                "/",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .timeout(Duration::from_secs(cfg.download_timeout_secs))
-            .build()?;
         Ok(Self {
-            http,
+            http: http::client(cfg.download_timeout_secs)?,
             base_url: cfg.drops_base_url.trim_end_matches('/').to_owned(),
         })
     }
@@ -35,27 +28,13 @@ impl DropDataClient {
     /// Small file with the dump's hash: cheap to check before downloading everything.
     pub async fn info(&self) -> Result<DataInfo> {
         let url = format!("{}/data/info.json", self.base_url);
-        Ok(self
-            .http
-            .get(url)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?)
+        http::get_json(&self.http, &url, http::MAX_SMALL_BYTES).await
     }
 
     /// Download and normalize the whole dump.
     pub async fn all(&self) -> Result<DropData> {
         let url = format!("{}/data/all.json", self.base_url);
-        let bytes = self
-            .http
-            .get(url)
-            .send()
-            .await?
-            .error_for_status()?
-            .bytes()
-            .await?;
+        let bytes = http::get(&self.http, &url, http::MAX_DUMP_BYTES).await?;
         parse_all(&bytes)
     }
 }

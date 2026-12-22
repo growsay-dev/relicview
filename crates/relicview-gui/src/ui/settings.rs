@@ -229,7 +229,8 @@ fn show(
             Some(info) => ui.label(format!(
                 "Drop tables last changed {} (version {}).",
                 info.modified_date(),
-                &info.hash[..info.hash.len().min(8)]
+                // By characters, not bytes: the hash comes from the server.
+                info.hash.chars().take(8).collect::<String>()
             )),
             None => ui.label("Not downloaded yet."),
         };

@@ -221,7 +221,7 @@ impl RelicService {
                 cached
             }
         };
-        Ok(r.filter(|r| r.is_active(chrono::Utc::now())))
+        Ok(r.filter(|r| r.is_active(jiff::Timestamp::now())))
     }
 
     async fn fetch_resurgence(&self, cached: Option<&Resurgence>) -> Result<Resurgence> {

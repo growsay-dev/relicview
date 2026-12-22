@@ -63,7 +63,7 @@ RelicView **does not interact with Warframe in any way**:
 - It only downloads Digital Extremes' public drop tables and the public Prime Resurgence
   stock, through the community-run [warframestat.us](https://warframestat.us) API
   (`drops.warframestat.us` and `api.warframestat.us`). It makes no other network
-  connections.
+  connections, only over HTTPS, and limits how much data it will accept from them.
 
 ## Getting started
 
