@@ -15,6 +15,10 @@ quick lookups and scripting.
   - which relics are vaulted, meaning no current mission drops them
   - the **ideal** mission: the best place to farm, of any mission type
   - the **preferred** mission: the best place among the mission types you like to run
+- **Relic pages.** Browse every relic: everything it can drop with the chance at each
+  refinement (Intact, Exceptional, Flawless, Radiant), whether it's vaulted, the ideal
+  and preferred mission, and every mission that drops it. Relics and warframe parts link
+  to each other's pages.
 - **Mission preferences.** Tick the mission types you enjoy (Survival, Capture, Defense…)
   and RelicView remembers them.
 - **Search.** Look up any relic, item or mission across all drop tables.
@@ -53,7 +57,10 @@ cargo gui -- --warframe volt    # open straight on a warframe
 On first launch RelicView downloads the drop tables (a few seconds). Then:
 
 1. Open **Settings** and tick the mission types you like to run.
-2. Open **Warframes** and pick a Prime.
+2. Open **Warframes** and pick a Prime, or **Relics** and pick a relic.
+
+The sidebar collapses to icons with the ☰ button at its top; the icons still switch
+pages, and the choice is remembered.
 
 ### Command line
 
@@ -64,6 +71,8 @@ messages to stderr, so it can be piped (`--json` for machine-readable output).
 relicview-cli warframe volt              # parts, relics, ideal and preferred missions
 relicview-cli warframe volt --json
 relicview-cli warframes                  # list Prime warframes
+relicview-cli relic "Axi A6"             # relic contents and where to farm it
+relicview-cli relics --farmable          # list relics (omit --farmable to include vaulted)
 relicview-cli prefs set survival capture # preferred mission types (prefs show / clear)
 relicview-cli search "Axi A6"            # search all drop tables
 relicview-cli refresh                    # check for new drop tables
@@ -82,9 +91,9 @@ Settings are layered; later layers override earlier ones:
    - Windows: `%APPDATA%\relicview\config\config.toml`
 3. Environment variables: `RELICVIEW_<SECTION>__<KEY>`, e.g. `RELICVIEW_API__TIMEOUT_SECS=30`
 4. Command-line flags: `--config FILE`, `--set section.key=value`, and for the app
-   `--width`, `--height`, `--x`, `--y`, `--maximized`, `--warframe NAME`
+   `--width`, `--height`, `--x`, `--y`, `--maximized`, `--warframe NAME`, `--relic NAME`
 
-Your mission preferences and the downloaded drop tables are stored in a local SQLite
+Your preferences (mission types, sidebar state) and the downloaded drop tables are stored in a local SQLite
 database:
 
 - Linux: `~/.local/share/relicview/relicview.db`
@@ -151,7 +160,7 @@ RELICVIEW_SCREENSHOT=/tmp/shot.ppm cargo gui -- --warframe volt
 ```
 
 The app captures the window once loading finishes, then quits.
-`RELICVIEW_SCREENSHOT_PAGE=settings` (or `search`) captures a different page instead.
+`RELICVIEW_SCREENSHOT_PAGE=relics` (or `search`, `settings`) captures a different page instead.
 
 ### Changing the icon
 

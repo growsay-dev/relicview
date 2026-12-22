@@ -5,7 +5,7 @@ use anyhow::Result;
 use crate::api::{DropDataClient, WarframeStatClient};
 use crate::config::{AppConfig, AppDirs};
 use crate::db::Database;
-use crate::models::{DataInfo, DropEntry, Preferences, WarframePlan};
+use crate::models::{DataInfo, DropEntry, Preferences, RelicDetail, RelicSummary, WarframePlan};
 use crate::plan;
 
 const PREFERENCES_KEY: &str = "preferences";
@@ -138,6 +138,37 @@ impl RelicService {
         relics.dedup();
         let sources = self.db.relic_sources(&relics).await?;
         Ok(plan::build(warframe, &rows, &sources, &prefs))
+    }
+
+    /// Every relic, in natural order (Lith A2 before Lith A10), marking vaulted ones.
+    pub async fn relics(&self) -> Result<Vec<RelicSummary>> {
+        let mut relics: Vec<RelicSummary> = self
+            .db
+            .relic_list()
+            .await?
+            .into_iter()
+            .map(|(name, tier, vaulted)| RelicSummary {
+                name,
+                tier,
+                vaulted,
+            })
+            .collect();
+        plan::sort_relics(&mut relics);
+        Ok(relics)
+    }
+
+    /// Contents of a relic (e.g. "Axi A6 Relic") and where to farm it.
+    pub async fn relic_detail(&self, relic: &str) -> Result<RelicDetail> {
+        let prefs = self.preferences().await?;
+        let rows = self.db.relic_contents(relic).await?;
+        anyhow::ensure!(!rows.is_empty(), "no relic named `{relic}`");
+        let tier = relic
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let sources = self.db.relic_sources(&[relic.to_owned()]).await?;
+        Ok(plan::relic_detail(relic, &tier, &rows, &sources, &prefs))
     }
 
     /// Mission types that drop relics, for the preferences screen.

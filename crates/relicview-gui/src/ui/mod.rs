@@ -1,9 +1,12 @@
-//! The egui front end: an app shell with navigation, and one module per page.
+//! The egui front end: an app shell with a collapsible sidebar, and one module per page.
 //!
 //! egui is immediate-mode: `ui` redraws everything every frame from `self`, so there are
 //! no widget objects or listeners. Slow work runs in the background via [`tasks::Tasks`].
 
 mod format;
+mod icons;
+mod nav;
+mod relics;
 mod screenshot;
 mod search;
 mod settings;
@@ -16,14 +19,15 @@ use eframe::egui;
 use relicview_core::{DataInfo, Preferences, RefreshOutcome, RelicService};
 use tokio::runtime::Handle;
 
+use nav::{Nav, Page};
 use settings::SettingsAction;
 use tasks::{Event, Tasks};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
-    Warframes,
-    Search,
-    Settings,
+/// What to show first (from command-line flags).
+#[derive(Debug, Default)]
+pub struct Launch {
+    pub warframe: Option<String>,
+    pub relic: Option<String>,
 }
 
 /// State of the local drop-table copy.
@@ -39,21 +43,19 @@ pub struct RelicViewApp {
     page: Page,
     data: DataState,
     prefs: Preferences,
+    /// Preferences have been read from the database (don't save defaults over them).
+    prefs_loaded: bool,
     mission_types: Vec<String>,
     /// Latest problem worth showing in the status bar.
     error: Option<String>,
     warframes: warframes::WarframesPage,
+    relics: relics::RelicsPage,
     search: search::SearchPage,
     screenshot: Option<screenshot::ScreenshotJob>,
 }
 
 impl RelicViewApp {
-    pub fn new(
-        rt: Handle,
-        ctx: egui::Context,
-        service: RelicService,
-        initial_warframe: Option<String>,
-    ) -> Self {
+    pub fn new(rt: Handle, ctx: egui::Context, service: RelicService, launch: Launch) -> Self {
         let (tx, rx) = channel();
         let tasks = Tasks::new(rt, tx, ctx, service);
 
@@ -62,13 +64,17 @@ impl RelicViewApp {
         tasks.run(|s| async move { Event::Preferences(s.preferences().await) });
         tasks.load_mission_types();
         tasks.load_warframes();
+        tasks.load_relics();
         tasks.refresh(false);
 
         let screenshot = screenshot::ScreenshotJob::from_env();
         let page = match screenshot.as_ref().and_then(|s| s.page.as_deref()) {
             Some("settings") => Page::Settings,
             Some("search") => Page::Search,
-            _ => Page::Warframes,
+            Some("relics") => Page::Relics,
+            Some(_) => Page::Warframes,
+            None if launch.relic.is_some() && launch.warframe.is_none() => Page::Relics,
+            None => Page::Warframes,
         };
         Self {
             tasks,
@@ -80,9 +86,11 @@ impl RelicViewApp {
                 refreshing: true,
             },
             prefs: Preferences::default(),
+            prefs_loaded: false,
             mission_types: Vec::new(),
             error: None,
-            warframes: warframes::WarframesPage::with_pending(initial_warframe),
+            warframes: warframes::WarframesPage::with_pending(launch.warframe),
+            relics: relics::RelicsPage::with_pending(launch.relic),
             search: Default::default(),
         }
     }
@@ -101,8 +109,10 @@ impl RelicViewApp {
                         self.data.info = Some(outcome.info().clone());
                         if matches!(outcome, RefreshOutcome::Updated(_)) {
                             self.tasks.load_warframes();
+                            self.tasks.load_relics();
                             self.tasks.load_mission_types();
                             self.warframes.reload(&self.tasks);
+                            self.relics.reload(&self.tasks);
                         }
                     }
                 }
@@ -112,14 +122,22 @@ impl RelicViewApp {
                     }
                 }
                 Event::Plan { warframe, result } => self.warframes.on_plan(warframe, result),
+                Event::Relics(r) => {
+                    if let Some(list) = self.ok(r) {
+                        self.relics.on_list(list, &self.tasks);
+                    }
+                }
+                Event::Relic { relic, result } => self.relics.on_detail(relic, result),
                 Event::Preferences(r) => {
                     if let Some(p) = self.ok(r) {
                         self.prefs = p;
+                        self.prefs_loaded = true;
                     }
                 }
                 Event::PreferencesSaved(r) => {
                     if self.ok(r).is_some() {
                         self.warframes.reload(&self.tasks);
+                        self.relics.reload(&self.tasks);
                     }
                 }
                 Event::MissionTypes(r) => {
@@ -144,16 +162,48 @@ impl RelicViewApp {
         }
     }
 
-    fn nav(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(8.0);
-        ui.heading("RelicView");
-        ui.add_space(8.0);
-        for (page, label) in [
-            (Page::Warframes, "Warframes"),
-            (Page::Search, "Search"),
-            (Page::Settings, "Settings"),
-        ] {
-            ui.selectable_value(&mut self.page, page, label);
+    fn navigate(&mut self, nav: Nav) {
+        match nav {
+            Nav::Warframe(w) => {
+                self.page = Page::Warframes;
+                self.warframes.select(&w, &self.tasks);
+            }
+            Nav::Relic(r) => {
+                self.page = Page::Relics;
+                self.relics.select(&r, &self.tasks);
+            }
+        }
+    }
+
+    fn save_preferences(&self) {
+        // Until the saved preferences arrive, `self.prefs` holds defaults: don't overwrite.
+        if self.prefs_loaded {
+            self.tasks.save_preferences(self.prefs.clone());
+        }
+    }
+
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        let expanded = !self.prefs.sidebar_collapsed;
+        let t =
+            ui.ctx()
+                .animate_bool_with_time(egui::Id::unique("sidebar_expanded"), expanded, 0.15);
+        let width = nav::COLLAPSED_WIDTH + (nav::EXPANDED_WIDTH - nav::COLLAPSED_WIDTH) * t;
+        // No horizontal padding: the sidebar lays out its rows edge to edge so the icons
+        // stay centred in the collapsed width.
+        let frame =
+            egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(0, 4));
+        let action = egui::Panel::left("nav")
+            .resizable(false)
+            .exact_size(width)
+            .frame(frame)
+            .show(ui, |ui| nav::sidebar(ui, self.page, t))
+            .inner;
+        if action.toggle {
+            self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
+            self.save_preferences();
+        }
+        if let Some(page) = action.page {
+            self.page = page;
         }
     }
 
@@ -182,18 +232,18 @@ impl eframe::App for RelicViewApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
         if let Some(job) = &mut self.screenshot {
-            let ready = !self.data.refreshing && self.warframes.is_settled();
+            let ready =
+                !self.data.refreshing && self.warframes.is_settled() && self.relics.is_settled();
             job.tick(ui.ctx(), ready);
         }
 
-        egui::Panel::left("nav")
-            .resizable(false)
-            .exact_size(130.0)
-            .show(ui, |ui| self.nav(ui));
+        self.sidebar(ui);
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
 
+        let mut nav = None;
         match self.page {
-            Page::Warframes => self.warframes.show(ui, &self.tasks),
+            Page::Warframes => nav = self.warframes.show(ui, &self.tasks),
+            Page::Relics => nav = self.relics.show(ui, &self.tasks, &self.warframes.list),
             Page::Search => {
                 egui::CentralPanel::default().show(ui, |ui| self.search.show(ui, &self.tasks));
             }
@@ -205,18 +255,16 @@ impl eframe::App for RelicViewApp {
                     .inner;
                 match action {
                     SettingsAction::None => {}
-                    SettingsAction::PreferencesChanged => {
-                        let prefs = self.prefs.clone();
-                        self.tasks.run(|s| async move {
-                            Event::PreferencesSaved(s.set_preferences(&prefs).await)
-                        });
-                    }
+                    SettingsAction::PreferencesChanged => self.save_preferences(),
                     SettingsAction::Refresh { force } => {
                         self.data.refreshing = true;
                         self.tasks.refresh(force);
                     }
                 }
             }
+        }
+        if let Some(nav) = nav {
+            self.navigate(nav);
         }
     }
 }

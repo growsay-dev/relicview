@@ -198,6 +198,31 @@ impl Database {
         Ok(rows.into_iter().map(|(s,)| s).collect())
     }
 
+    /// Every relic with its tier and whether any non-event mission drops it.
+    pub async fn relic_list(&self) -> Result<Vec<(String, String, bool)>> {
+        Ok(sqlx::query_as(
+            "SELECT r.full_name, r.tier, NOT EXISTS (
+                 SELECT 1 FROM mission_rewards mr JOIN missions m ON m.id = mr.mission_id
+                 WHERE mr.item = r.full_name AND m.is_event = 0
+             ) AS vaulted
+             FROM relics r",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Contents of one relic at every refinement.
+    pub async fn relic_contents(&self, relic: &str) -> Result<Vec<RelicRewardRow>> {
+        Ok(sqlx::query_as(
+            "SELECT r.full_name AS relic, rr.refinement, rr.item, rr.rarity, rr.chance
+             FROM relic_rewards rr JOIN relics r ON r.id = rr.relic_id
+             WHERE r.full_name = ?",
+        )
+        .bind(relic)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// Every relic (at every refinement) containing any of `items`.
     pub async fn relic_rewards_for_items(&self, items: &[String]) -> Result<Vec<RelicRewardRow>> {
         // json_each turns a JSON array into rows: an IN-list of any length with one bind.

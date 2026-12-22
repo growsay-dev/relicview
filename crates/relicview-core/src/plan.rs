@@ -9,7 +9,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::db::{RelicRewardRow, RelicSourceRow};
-use crate::models::{FarmOption, MissionOption, PartPlan, Preferences, RelicOption, WarframePlan};
+use crate::models::{
+    FarmOption, MissionOption, PartPlan, Preferences, REFINEMENTS, RelicDetail, RelicItem,
+    RelicOption, RelicSummary, WarframePlan,
+};
 
 /// Part suffixes after "<Name> Prime ", in display order.
 pub const WARFRAME_PARTS: &[&str] = &[
@@ -33,6 +36,95 @@ pub fn warframe_from_neuroptics(item: &str) -> Option<String> {
 pub fn part_label<'a>(warframe: &str, item: &'a str) -> Option<&'a str> {
     let rest = item.strip_prefix(warframe)?.strip_prefix(' ')?;
     WARFRAME_PARTS.contains(&rest).then_some(rest)
+}
+
+/// If `item` is a part of one of `warframes` (e.g. "Volt Prime Chassis Blueprint"),
+/// return that warframe.
+pub fn warframe_for_part<'a>(item: &str, warframes: &'a [String]) -> Option<&'a String> {
+    warframes.iter().find(|w| part_label(w, item).is_some())
+}
+
+const TIERS: [&str; 6] = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Vanguard"];
+
+/// Sort key for relic names: tier order, then letters, then the number as a number,
+/// so "Lith A2" comes before "Lith A10".
+fn relic_sort_key(tier: &str, name: &str) -> (usize, String, u32, String) {
+    let tier_rank = TIERS.iter().position(|t| *t == tier).unwrap_or(TIERS.len());
+    let code = name
+        .strip_prefix(tier)
+        .unwrap_or(name)
+        .trim()
+        .trim_end_matches(" Relic");
+    let letters: String = code.chars().take_while(|c| !c.is_ascii_digit()).collect();
+    let digits: String = code[letters.len()..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    let rest = code[letters.len() + digits.len()..].to_owned();
+    (tier_rank, letters, digits.parse().unwrap_or(0), rest)
+}
+
+pub fn sort_relics(relics: &mut [RelicSummary]) {
+    relics.sort_by_cached_key(|r| relic_sort_key(&r.tier, &r.name));
+}
+
+/// Contents of a relic and where to farm it.
+pub fn relic_detail(
+    relic: &str,
+    tier: &str,
+    rows: &[RelicRewardRow],
+    sources: &[RelicSourceRow],
+    prefs: &Preferences,
+) -> RelicDetail {
+    let mut items: BTreeMap<&str, RelicItem> = BTreeMap::new();
+    for r in rows.iter().filter(|r| r.relic == relic) {
+        let entry = items.entry(&r.item).or_insert_with(|| RelicItem {
+            item: r.item.clone(),
+            rarity: String::new(),
+            chances: [None; 4],
+        });
+        if let Some(i) = REFINEMENTS.iter().position(|x| *x == r.refinement) {
+            entry.chances[i] = Some(r.chance);
+        }
+        if r.refinement == "Intact" {
+            entry.rarity = r.rarity.clone();
+        }
+    }
+    let mut items: Vec<RelicItem> = items.into_values().collect();
+    // Most common first (by Intact chance), then name.
+    items.sort_by(|a, b| {
+        b.chances[0]
+            .unwrap_or(0.0)
+            .total_cmp(&a.chances[0].unwrap_or(0.0))
+            .then_with(|| a.item.cmp(&b.item))
+    });
+
+    let mut missions: Vec<MissionOption> = sources
+        .iter()
+        .filter(|s| s.relic == relic)
+        .map(|s| MissionOption {
+            planet: s.planet.clone(),
+            node: s.node.clone(),
+            game_mode: s.game_mode.clone(),
+            rotation: s.rotation.clone(),
+            relic_chance: s.chance,
+        })
+        .collect();
+    missions.sort_by(better);
+
+    RelicDetail {
+        relic: relic.to_owned(),
+        tier: tier.to_owned(),
+        vaulted: missions.is_empty(),
+        ideal: missions.first().cloned(),
+        preferred: missions
+            .iter()
+            .find(|m| prefs.mission_types.contains(&m.game_mode))
+            .cloned(),
+        items,
+        sources: missions,
+        preferred_types: prefs.mission_types.iter().cloned().collect(),
+    }
 }
 
 fn rotation_rank(rotation: Option<&str>) -> u8 {
@@ -251,6 +343,7 @@ mod tests {
         ];
         let prefs = Preferences {
             mission_types: ["Capture".to_string()].into(),
+            ..Default::default()
         };
         let plan = build("Volt Prime", &rows, &sources, &prefs);
 
@@ -277,6 +370,77 @@ mod tests {
             .find(|r| r.relic == "Lith V1 Relic")
             .unwrap();
         assert_eq!(lith.chance_radiant, Some(10.0));
+    }
+
+    #[test]
+    fn relic_sorting_is_natural() {
+        let mk = |tier: &str, name: &str| RelicSummary {
+            name: name.into(),
+            tier: tier.into(),
+            vaulted: false,
+        };
+        let mut v = vec![
+            mk("Axi", "Axi A1 Relic"),
+            mk("Lith", "Lith A10 Relic"),
+            mk("Lith", "Lith A2 Relic"),
+            mk("Meso", "Meso B1 Relic"),
+            mk("Lith", "Lith B1 Relic"),
+        ];
+        sort_relics(&mut v);
+        let names: Vec<_> = v.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Lith A2 Relic",
+                "Lith A10 Relic",
+                "Lith B1 Relic",
+                "Meso B1 Relic",
+                "Axi A1 Relic"
+            ]
+        );
+    }
+
+    #[test]
+    fn relic_detail_contents_and_sources() {
+        let rows = [
+            reward(
+                "Axi V3 Relic",
+                "Intact",
+                "Volt Prime Blueprint",
+                "Rare",
+                2.0,
+            ),
+            reward(
+                "Axi V3 Relic",
+                "Radiant",
+                "Volt Prime Blueprint",
+                "Rare",
+                10.0,
+            ),
+            reward("Axi V3 Relic", "Intact", "Forma Blueprint", "Common", 25.33),
+        ];
+        let sources = [
+            source("Axi V3 Relic", "Ani", "Survival", Some("C"), 20.0),
+            source("Axi V3 Relic", "Hepit", "Capture", None, 5.0),
+        ];
+        let prefs = Preferences {
+            mission_types: ["Capture".to_string()].into(),
+            ..Default::default()
+        };
+        let d = relic_detail("Axi V3 Relic", "Axi", &rows, &sources, &prefs);
+        assert!(!d.vaulted);
+        assert_eq!(d.items[0].item, "Forma Blueprint", "most common first");
+        assert_eq!(d.items[1].chances, [Some(2.0), None, None, Some(10.0)]);
+        assert_eq!(d.ideal.unwrap().node, "Ani");
+        assert_eq!(d.preferred.unwrap().node, "Hepit");
+        assert_eq!(d.sources.len(), 2);
+
+        let warframes = vec!["Volt Prime".to_string()];
+        assert_eq!(
+            warframe_for_part("Volt Prime Blueprint", &warframes),
+            Some(&warframes[0])
+        );
+        assert_eq!(warframe_for_part("Forma Blueprint", &warframes), None);
     }
 
     #[test]

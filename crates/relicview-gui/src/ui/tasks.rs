@@ -8,7 +8,8 @@ use std::sync::mpsc::Sender;
 
 use eframe::egui;
 use relicview_core::{
-    DataInfo, Preferences, RefreshOutcome, RelicService, SearchResult, WarframePlan,
+    DataInfo, Preferences, RefreshOutcome, RelicDetail, RelicService, RelicSummary, SearchResult,
+    WarframePlan,
 };
 use tokio::runtime::Handle;
 
@@ -20,6 +21,11 @@ pub enum Event {
     Plan {
         warframe: String,
         result: anyhow::Result<WarframePlan>,
+    },
+    Relics(anyhow::Result<Vec<RelicSummary>>),
+    Relic {
+        relic: String,
+        result: anyhow::Result<Box<RelicDetail>>,
     },
     Preferences(anyhow::Result<Preferences>),
     PreferencesSaved(anyhow::Result<()>),
@@ -68,6 +74,21 @@ impl Tasks {
             let result = s.warframe_plan(&warframe).await;
             Event::Plan { warframe, result }
         });
+    }
+
+    pub fn load_relics(&self) {
+        self.run(|s| async move { Event::Relics(s.relics().await) });
+    }
+
+    pub fn load_relic(&self, relic: String) {
+        self.run(|s| async move {
+            let result = s.relic_detail(&relic).await.map(Box::new);
+            Event::Relic { relic, result }
+        });
+    }
+
+    pub fn save_preferences(&self, prefs: Preferences) {
+        self.run(|s| async move { Event::PreferencesSaved(s.set_preferences(&prefs).await) });
     }
 
     pub fn load_mission_types(&self) {

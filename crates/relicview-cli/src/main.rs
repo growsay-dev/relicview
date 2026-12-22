@@ -7,8 +7,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use relicview_core::args::ConfigArgs;
 use relicview_core::{
-    AppDirs, DropEntry, FarmOption, MissionOption, Preferences, RefreshOutcome, RelicService,
-    Source, WarframePlan, logging,
+    AppDirs, DropEntry, FarmOption, MissionOption, Preferences, RefreshOutcome, RelicDetail,
+    RelicService, Source, WarframePlan, logging,
 };
 
 #[derive(Debug, Parser)]
@@ -52,6 +52,19 @@ enum Command {
     /// Show the relics for a warframe's parts and the best missions for them.
     Warframe {
         /// Warframe name, e.g. "Volt" or "Volt Prime" (case-insensitive).
+        name: String,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List relics (vaulted ones marked).
+    Relics {
+        /// Only relics that can currently be farmed.
+        #[arg(long)]
+        farmable: bool,
+    },
+    /// Show a relic's contents and where to farm it, e.g. `relic "Axi A6"`.
+    Relic {
         name: String,
         /// Print JSON instead of text.
         #[arg(long)]
@@ -139,6 +152,29 @@ async fn run() -> Result<()> {
                 writeln!(out)?;
             } else {
                 print_plan(&mut out, &plan)?;
+            }
+        }
+        Command::Relics { farmable } => {
+            let service = open_with_data(&cfg, &dirs).await?;
+            let mut out = io::stdout().lock();
+            for r in service.relics().await? {
+                if r.vaulted && farmable {
+                    continue;
+                }
+                let tag = if r.vaulted { "  (vaulted)" } else { "" };
+                writeln!(out, "{}{tag}", r.name)?;
+            }
+        }
+        Command::Relic { name, json } => {
+            let service = open_with_data(&cfg, &dirs).await?;
+            let relic = resolve_relic(&service, &name).await?;
+            let detail = service.relic_detail(&relic).await?;
+            let mut out = io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut out, &detail)?;
+                writeln!(out)?;
+            } else {
+                print_relic(&mut out, &detail)?;
             }
         }
         Command::Prefs { action } => {
@@ -229,6 +265,65 @@ async fn resolve_warframe(service: &RelicService, name: &str) -> Result<String> 
         .ok_or_else(|| {
             anyhow::anyhow!("no Prime warframe named `{name}`; see `relicview-cli warframes`")
         })
+}
+
+async fn resolve_relic(service: &RelicService, name: &str) -> Result<String> {
+    let norm = |s: &str| {
+        let n = s.trim().to_lowercase();
+        n.strip_suffix(" relic").unwrap_or(&n).trim().to_owned()
+    };
+    let wanted = norm(name);
+    service
+        .relics()
+        .await?
+        .into_iter()
+        .find(|r| norm(&r.name) == wanted)
+        .map(|r| r.name)
+        .ok_or_else(|| anyhow::anyhow!("no relic named `{name}`; see `relicview-cli relics`"))
+}
+
+fn print_relic(out: &mut impl Write, d: &RelicDetail) -> io::Result<()> {
+    let status = if d.vaulted { "vaulted" } else { "farmable" };
+    writeln!(out, "{} ({status})", d.relic)?;
+    if !d.vaulted {
+        let best = |m: &Option<MissionOption>| {
+            m.as_ref()
+                .map(|m| format!("{}: {:.2}% per reward", describe_mission(m), m.relic_chance))
+        };
+        writeln!(out, "  ideal:     {}", best(&d.ideal).unwrap_or_default())?;
+        let preferred = best(&d.preferred).unwrap_or_else(|| {
+            if d.preferred_types.is_empty() {
+                "(no preferences set)".into()
+            } else {
+                "(not in preferred mission types)".into()
+            }
+        });
+        writeln!(out, "  preferred: {preferred}")?;
+    }
+    writeln!(
+        out,
+        "\n  {:<40} {:<9} {:>8} {:>12} {:>9} {:>8}",
+        "ITEM", "RARITY", "INTACT", "EXCEPTIONAL", "FLAWLESS", "RADIANT"
+    )?;
+    for i in &d.items {
+        let c: Vec<String> = i
+            .chances
+            .iter()
+            .map(|c| c.map(|v| format!("{v:.2}%")).unwrap_or_else(|| "-".into()))
+            .collect();
+        writeln!(
+            out,
+            "  {:<40} {:<9} {:>8} {:>12} {:>9} {:>8}",
+            i.item, i.rarity, c[0], c[1], c[2], c[3]
+        )?;
+    }
+    if !d.sources.is_empty() {
+        writeln!(out, "\n  where to farm:")?;
+        for m in &d.sources {
+            writeln!(out, "  {:>7.2}%  {}", m.relic_chance, describe_mission(m))?;
+        }
+    }
+    Ok(())
 }
 
 fn join_or_none<'a>(items: impl IntoIterator<Item = &'a String>) -> String {

@@ -38,6 +38,10 @@ pub struct GuiArgs {
     /// Open with this Prime warframe selected, e.g. --warframe Volt.
     #[arg(long, value_name = "NAME")]
     pub warframe: Option<String>,
+
+    /// Open with this relic selected, e.g. --relic "Axi A6".
+    #[arg(long, value_name = "NAME")]
+    pub relic: Option<String>,
 }
 
 impl GuiArgs {

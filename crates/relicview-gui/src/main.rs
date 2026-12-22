@@ -48,7 +48,10 @@ fn main() -> Result<()> {
         ..Default::default()
     };
     let handle = rt.handle().clone();
-    let initial_warframe = args.warframe.clone();
+    let launch = ui::Launch {
+        warframe: args.warframe.clone(),
+        relic: args.relic.clone(),
+    };
     eframe::run_native(
         WINDOW_TITLE,
         options,
@@ -57,7 +60,7 @@ fn main() -> Result<()> {
                 handle,
                 cc.egui_ctx.clone(),
                 service,
-                initial_warframe,
+                launch,
             )))
         }),
     )

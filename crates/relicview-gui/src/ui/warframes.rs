@@ -4,6 +4,7 @@ use eframe::egui::{self, RichText};
 use relicview_core::{FarmOption, PartPlan, RelicOption, WarframePlan};
 
 use super::format;
+use super::nav::Nav;
 use super::tasks::Tasks;
 
 #[derive(Default)]
@@ -14,7 +15,7 @@ pub struct WarframesPage {
     plan: Option<WarframePlan>,
     loading: bool,
     error: Option<String>,
-    /// Name from `--warframe`, selected once the list has loaded.
+    /// Name from `--warframe` or another page, selected once the list has loaded.
     pending: Option<String>,
 }
 
@@ -27,23 +28,16 @@ impl WarframesPage {
     }
 
     pub fn on_list(&mut self, list: Vec<String>, tasks: &Tasks) {
-        if let Some(wanted) = self.pending.as_deref().map(normalize)
-            && let Some(found) = list.iter().find(|n| normalize(n) == wanted)
-        {
-            self.pending = None;
-            self.selected = Some(found.clone());
-            self.plan = None;
-            self.list = list;
-            self.reload(tasks);
-            return;
-        }
+        self.list = list;
         if let Some(sel) = &self.selected
-            && !list.contains(sel)
+            && !self.list.contains(sel)
         {
             self.selected = None;
             self.plan = None;
         }
-        self.list = list;
+        if let Some(name) = self.pending.take() {
+            self.select(&name, tasks);
+        }
     }
 
     pub fn on_plan(&mut self, warframe: String, result: anyhow::Result<WarframePlan>) {
@@ -61,9 +55,23 @@ impl WarframesPage {
         }
     }
 
-    /// Nothing loading or waiting to be selected (used by the debug screenshot).
-    pub fn is_settled(&self) -> bool {
-        !self.loading && self.pending.is_none() && (self.selected.is_none() || self.plan.is_some())
+    /// Select a warframe by name ("volt", "Volt Prime"). Waits for the list if needed.
+    pub fn select(&mut self, name: &str, tasks: &Tasks) {
+        if self.list.is_empty() {
+            self.pending = Some(name.to_owned());
+            return;
+        }
+        let wanted = normalize(name);
+        let Some(found) = self.list.iter().find(|n| normalize(n) == wanted).cloned() else {
+            self.error = Some(format!("no Prime warframe named `{name}`"));
+            return;
+        };
+        if self.selected.as_ref() == Some(&found) {
+            return;
+        }
+        self.selected = Some(found);
+        self.plan = None;
+        self.reload(tasks);
     }
 
     /// Recompute the plan, e.g. after preferences or data changed.
@@ -74,12 +82,19 @@ impl WarframesPage {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks) {
+    /// Nothing loading or waiting to be selected (used by the debug screenshot).
+    pub fn is_settled(&self) -> bool {
+        !self.loading && self.pending.is_none() && (self.selected.is_none() || self.plan.is_some())
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks) -> Option<Nav> {
         egui::Panel::left("warframe_list")
             .resizable(true)
             .default_size(190.0)
             .show(ui, |ui| self.show_list(ui, tasks));
-        egui::CentralPanel::default().show(ui, |ui| self.show_detail(ui));
+        egui::CentralPanel::default()
+            .show(ui, |ui| self.show_detail(ui))
+            .inner
     }
 
     fn show_list(&mut self, ui: &mut egui::Ui, tasks: &Tasks) {
@@ -104,16 +119,14 @@ impl WarframesPage {
             }
         });
         if let Some(name) = clicked {
-            self.selected = Some(name);
-            self.plan = None;
-            self.reload(tasks);
+            self.select(&name, tasks);
         }
     }
 
-    fn show_detail(&self, ui: &mut egui::Ui) {
+    fn show_detail(&self, ui: &mut egui::Ui) -> Option<Nav> {
         let Some(name) = &self.selected else {
             ui.centered_and_justified(|ui| ui.weak("Select a warframe."));
-            return;
+            return None;
         };
         ui.horizontal(|ui| {
             ui.heading(name);
@@ -124,9 +137,7 @@ impl WarframesPage {
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
-        let Some(plan) = self.plan.as_ref().filter(|p| &p.warframe == name) else {
-            return;
-        };
+        let plan = self.plan.as_ref().filter(|p| &p.warframe == name)?;
         if plan.preferred_types.is_empty() {
             ui.weak("No preferred mission types set: choose some in Settings to get a preferred mission.");
         } else {
@@ -136,14 +147,16 @@ impl WarframesPage {
             ));
         }
         ui.add_space(6.0);
+        let mut nav = None;
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
                 for part in &plan.parts {
-                    show_part(ui, part, !plan.preferred_types.is_empty());
+                    nav = show_part(ui, part, !plan.preferred_types.is_empty()).or(nav.take());
                     ui.add_space(8.0);
                 }
             });
+        nav
     }
 }
 
@@ -153,7 +166,7 @@ fn normalize(name: &str) -> String {
     n.strip_suffix(" prime").unwrap_or(&n).to_owned()
 }
 
-fn show_part(ui: &mut egui::Ui, part: &PartPlan, has_prefs: bool) {
+fn show_part(ui: &mut egui::Ui, part: &PartPlan, has_prefs: bool) -> Option<Nav> {
     ui.group(|ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(&part.part).size(17.0).strong());
@@ -182,8 +195,11 @@ fn show_part(ui: &mut egui::Ui, part: &PartPlan, has_prefs: bool) {
         egui::CollapsingHeader::new(format!("Relics ({})", part.relics.len()))
             .id_salt(("relics", &part.item))
             .default_open(true)
-            .show(ui, |ui| relic_table(ui, part));
-    });
+            .show(ui, |ui| relic_table(ui, part))
+            .body_returned
+            .flatten()
+    })
+    .inner
 }
 
 fn farm_line(ui: &mut egui::Ui, farm: Option<&FarmOption>, part: &PartPlan, missing: &str) {
@@ -208,7 +224,7 @@ fn farm_line(ui: &mut egui::Ui, farm: Option<&FarmOption>, part: &PartPlan, miss
     }
 }
 
-fn relic_table(ui: &mut egui::Ui, part: &PartPlan) {
+fn relic_table(ui: &mut egui::Ui, part: &PartPlan) -> Option<Nav> {
     egui::Grid::new(("relic_table", &part.item))
         .striped(true)
         .num_columns(6)
@@ -225,14 +241,17 @@ fn relic_table(ui: &mut egui::Ui, part: &PartPlan) {
                 ui.strong(h);
             }
             ui.end_row();
+            let mut nav = None;
             for r in &part.relics {
-                relic_row(ui, r);
+                nav = relic_row(ui, r).or(nav);
                 ui.end_row();
             }
-        });
+            nav
+        })
+        .inner
 }
 
-fn relic_row(ui: &mut egui::Ui, r: &RelicOption) {
+fn relic_row(ui: &mut egui::Ui, r: &RelicOption) -> Option<Nav> {
     let text = |s: String| {
         if r.vaulted {
             RichText::new(s).weak()
@@ -240,11 +259,16 @@ fn relic_row(ui: &mut egui::Ui, r: &RelicOption) {
             RichText::new(s)
         }
     };
-    ui.label(if r.vaulted {
+    let name = if r.vaulted {
         RichText::new(&r.relic).weak()
     } else {
         RichText::new(&r.relic).strong()
-    });
+    };
+    let nav = ui
+        .link(name)
+        .on_hover_text("Open in Relics")
+        .clicked()
+        .then(|| Nav::Relic(r.relic.clone()));
     ui.label(text(r.rarity.clone()));
     ui.label(text(format::percent(r.chance_intact)));
     ui.label(text(
@@ -256,7 +280,7 @@ fn relic_row(ui: &mut egui::Ui, r: &RelicOption) {
         ui.weak("Vaulted")
             .on_hover_text("No current mission drops this relic.");
         ui.weak("—");
-        return;
+        return nav;
     }
     for m in [&r.ideal, &r.preferred] {
         match m {
@@ -276,4 +300,5 @@ fn relic_row(ui: &mut egui::Ui, r: &RelicOption) {
             }
         }
     }
+    nav
 }

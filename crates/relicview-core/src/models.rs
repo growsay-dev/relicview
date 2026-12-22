@@ -110,6 +110,9 @@ pub struct Preferences {
     /// Mission types (game modes) the player likes to run, e.g. "Capture", "Survival".
     #[serde(default)]
     pub mission_types: BTreeSet<String>,
+    /// Show only icons in the app's navigation sidebar.
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
 }
 
 // ---- Warframe farming plan -------------------------------------------------------------
@@ -162,6 +165,43 @@ pub struct PartPlan {
     pub ideal: Option<FarmOption>,
     pub preferred: Option<FarmOption>,
 }
+
+// ---- Relics ------------------------------------------------------------------------
+
+/// A relic in the relic list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RelicSummary {
+    /// e.g. "Axi A6 Relic".
+    pub name: String,
+    pub tier: String,
+    pub vaulted: bool,
+}
+
+/// One item inside a relic, with its chance at each refinement.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RelicItem {
+    pub item: String,
+    /// Rarity at Intact (Common / Uncommon / Rare).
+    pub rarity: String,
+    /// Percent chance at Intact, Exceptional, Flawless, Radiant.
+    pub chances: [Option<f64>; 4],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RelicDetail {
+    pub relic: String,
+    pub tier: String,
+    pub vaulted: bool,
+    /// Most common first.
+    pub items: Vec<RelicItem>,
+    pub ideal: Option<MissionOption>,
+    pub preferred: Option<MissionOption>,
+    /// Every non-event mission that drops it, best first.
+    pub sources: Vec<MissionOption>,
+    pub preferred_types: Vec<String>,
+}
+
+pub const REFINEMENTS: [&str; 4] = ["Intact", "Exceptional", "Flawless", "Radiant"];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WarframePlan {
