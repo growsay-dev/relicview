@@ -1,0 +1,21 @@
+//! Everything RelicView does that isn't drawing a window: settings, the web API client,
+//! the SQLite cache and the services that combine them. The GUI and CLI binaries are
+//! thin front ends over this crate.
+
+pub mod api;
+pub mod config;
+pub mod db;
+pub mod logging;
+pub mod models;
+pub mod plan;
+pub mod service;
+
+#[cfg(feature = "clap")]
+pub mod args;
+
+pub use config::{AppConfig, AppDirs};
+pub use models::{
+    DataInfo, DropEntry, FarmOption, MissionOption, PartPlan, Preferences, RelicOption,
+    WarframePlan,
+};
+pub use service::{RefreshOutcome, RelicService, SearchResult, Source};

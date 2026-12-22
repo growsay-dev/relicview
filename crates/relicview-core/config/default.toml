@@ -1,0 +1,35 @@
+# Default settings, compiled into the binary (like application.properties inside a jar).
+#
+# Override any of these, highest priority last:
+#   1. a user file: ~/.config/relicview/config.toml (Linux)
+#                   %APPDATA%\relicview\config\config.toml (Windows)
+#      It only needs the keys you want to change.
+#   2. environment variables: RELICVIEW_<SECTION>__<KEY>, e.g.
+#      RELICVIEW_API__TIMEOUT_SECS=30  or  RELICVIEW_LOG__FILTER=debug
+#   3. command-line arguments: --width/--height/--x/--y/--maximized,
+#      or any key with --set section.key=value (see `relicview --help`)
+
+[api]
+base_url = "https://api.warframestat.us"
+timeout_secs = 15
+# Full drop-table dump (mirrors warframe.com/droptables). info.json is checked on
+# startup and all.json (~7 MB) is downloaded only when its hash changes.
+drops_base_url = "https://drops.warframestat.us"
+download_timeout_secs = 120
+
+[db]
+file_name = "relicview.db"
+max_connections = 4
+
+[ui]
+window_width = 900.0
+window_height = 600.0
+maximized = false
+# Initial position. Leave unset to let the window manager place the window
+# (always the case on Wayland, where apps can't position themselves).
+# window_x = 100.0
+# window_y = 100.0
+
+[log]
+# tracing filter syntax; the RUST_LOG env var takes precedence if set
+filter = "warn,relicview=info,relicview_core=info"

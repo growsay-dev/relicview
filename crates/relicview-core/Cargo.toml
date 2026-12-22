@@ -1,0 +1,27 @@
+[package]
+name = "relicview-core"
+description = "Shared logic for RelicView: config, API client, database, services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Shared clap arguments (--config, --set) for the binaries. Off by default so the
+# library itself doesn't depend on clap.
+clap = ["dep:clap"]
+
+[dependencies]
+anyhow.workspace = true
+clap = { workspace = true, optional = true }
+directories.workspace = true
+figment.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+figment = { workspace = true, features = ["test"] }

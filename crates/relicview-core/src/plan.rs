@@ -1,0 +1,300 @@
+//! Works out how to farm a warframe's parts: which relics hold each part and the best
+//! mission for each relic. Pure functions over rows from the database, so it's easy to test.
+//!
+//! Scoring is "chance per mission reward": for a relic, the chance one reward is that
+//! relic; for a part, that times the chance of the part when opening the relic Intact.
+//! Ties go to the faster reward: no rotation (end of mission), then A, B, C.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use crate::db::{RelicRewardRow, RelicSourceRow};
+use crate::models::{FarmOption, MissionOption, PartPlan, Preferences, RelicOption, WarframePlan};
+
+/// Part suffixes after "<Name> Prime ", in display order.
+pub const WARFRAME_PARTS: &[&str] = &[
+    "Blueprint",
+    "Neuroptics Blueprint",
+    "Neuroptics",
+    "Chassis Blueprint",
+    "Chassis",
+    "Systems Blueprint",
+    "Systems",
+];
+
+/// "Volt Prime Neuroptics Blueprint" -> Some("Volt Prime") if it's a warframe part name.
+/// Warframes are recognised by having a Neuroptics part (weapons and archwings don't).
+pub fn warframe_from_neuroptics(item: &str) -> Option<String> {
+    let (name, _) = item.split_once(" Prime Neuroptics")?;
+    Some(format!("{name} Prime"))
+}
+
+/// "Volt Prime Chassis Blueprint" with warframe "Volt Prime" -> Some("Chassis Blueprint").
+pub fn part_label<'a>(warframe: &str, item: &'a str) -> Option<&'a str> {
+    let rest = item.strip_prefix(warframe)?.strip_prefix(' ')?;
+    WARFRAME_PARTS.contains(&rest).then_some(rest)
+}
+
+fn rotation_rank(rotation: Option<&str>) -> u8 {
+    match rotation {
+        None => 0,
+        Some("A") => 1,
+        Some("B") => 2,
+        Some("C") => 3,
+        Some(_) => 4,
+    }
+}
+
+/// Higher chance first; on a tie, the faster rotation, then node name for stability.
+fn better(a: &MissionOption, b: &MissionOption) -> Ordering {
+    b.relic_chance
+        .total_cmp(&a.relic_chance)
+        .then_with(|| {
+            rotation_rank(a.rotation.as_deref()).cmp(&rotation_rank(b.rotation.as_deref()))
+        })
+        .then_with(|| a.node.cmp(&b.node))
+}
+
+fn best_mission<'a>(sources: impl Iterator<Item = &'a MissionOption>) -> Option<MissionOption> {
+    sources.min_by(|a, b| better(a, b)).cloned()
+}
+
+fn best_farm(
+    relics: &[RelicOption],
+    pick: impl Fn(&RelicOption) -> Option<&MissionOption>,
+) -> Option<FarmOption> {
+    relics
+        .iter()
+        .filter_map(|r| {
+            let m = pick(r)?;
+            Some(FarmOption {
+                relic: r.relic.clone(),
+                mission: m.clone(),
+                part_chance: m.relic_chance * r.chance_intact / 100.0,
+            })
+        })
+        .max_by(|a, b| {
+            a.part_chance
+                .total_cmp(&b.part_chance)
+                .then_with(|| better(&b.mission, &a.mission))
+        })
+}
+
+pub fn build(
+    warframe: &str,
+    relic_rows: &[RelicRewardRow],
+    sources: &[RelicSourceRow],
+    prefs: &Preferences,
+) -> WarframePlan {
+    // relic name -> every mission that drops it
+    let mut by_relic: BTreeMap<&str, Vec<MissionOption>> = BTreeMap::new();
+    for s in sources {
+        by_relic.entry(&s.relic).or_default().push(MissionOption {
+            planet: s.planet.clone(),
+            node: s.node.clone(),
+            game_mode: s.game_mode.clone(),
+            rotation: s.rotation.clone(),
+            relic_chance: s.chance,
+        });
+    }
+
+    // item -> relic -> (intact row, radiant chance)
+    type Refinements<'a> = (Option<&'a RelicRewardRow>, Option<f64>);
+    let mut by_item: BTreeMap<&str, BTreeMap<&str, Refinements>> = BTreeMap::new();
+    for r in relic_rows {
+        let slot = by_item
+            .entry(&r.item)
+            .or_default()
+            .entry(&r.relic)
+            .or_default();
+        match r.refinement.as_str() {
+            "Intact" => slot.0 = Some(r),
+            "Radiant" => slot.1 = Some(r.chance),
+            _ => {}
+        }
+    }
+
+    let mut parts: Vec<PartPlan> = by_item
+        .into_iter()
+        .filter_map(|(item, relics)| {
+            let part = part_label(warframe, item)?.to_owned();
+            let mut options: Vec<RelicOption> = relics
+                .into_iter()
+                .filter_map(|(relic, (intact, radiant))| {
+                    let intact = intact?;
+                    let missions = by_relic.get(relic).map(Vec::as_slice).unwrap_or_default();
+                    Some(RelicOption {
+                        relic: relic.to_owned(),
+                        rarity: intact.rarity.clone(),
+                        chance_intact: intact.chance,
+                        chance_radiant: radiant,
+                        vaulted: missions.is_empty(),
+                        ideal: best_mission(missions.iter()),
+                        preferred: best_mission(
+                            missions
+                                .iter()
+                                .filter(|m| prefs.mission_types.contains(&m.game_mode)),
+                        ),
+                    })
+                })
+                .collect();
+            // Farmable relics first, best first; vaulted relics last.
+            let score = |r: &RelicOption| {
+                r.ideal
+                    .as_ref()
+                    .map_or(0.0, |m| m.relic_chance * r.chance_intact)
+            };
+            options.sort_by(|a, b| {
+                a.vaulted
+                    .cmp(&b.vaulted)
+                    .then_with(|| score(b).total_cmp(&score(a)))
+                    .then_with(|| b.chance_intact.total_cmp(&a.chance_intact))
+                    .then_with(|| a.relic.cmp(&b.relic))
+            });
+            Some(PartPlan {
+                item: item.to_owned(),
+                ideal: best_farm(&options, |r| r.ideal.as_ref()),
+                preferred: best_farm(&options, |r| r.preferred.as_ref()),
+                part,
+                relics: options,
+            })
+        })
+        .collect();
+    parts.sort_by_key(|p| WARFRAME_PARTS.iter().position(|s| *s == p.part));
+
+    WarframePlan {
+        warframe: warframe.to_owned(),
+        parts,
+        preferred_types: prefs.mission_types.iter().cloned().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reward(
+        relic: &str,
+        refinement: &str,
+        item: &str,
+        rarity: &str,
+        chance: f64,
+    ) -> RelicRewardRow {
+        RelicRewardRow {
+            relic: relic.into(),
+            refinement: refinement.into(),
+            item: item.into(),
+            rarity: rarity.into(),
+            chance,
+        }
+    }
+
+    fn source(
+        relic: &str,
+        node: &str,
+        mode: &str,
+        rotation: Option<&str>,
+        chance: f64,
+    ) -> RelicSourceRow {
+        RelicSourceRow {
+            relic: relic.into(),
+            planet: "Void".into(),
+            node: node.into(),
+            game_mode: mode.into(),
+            rotation: rotation.map(Into::into),
+            chance,
+        }
+    }
+
+    #[test]
+    fn names() {
+        assert_eq!(
+            warframe_from_neuroptics("Volt Prime Neuroptics Blueprint").as_deref(),
+            Some("Volt Prime")
+        );
+        assert_eq!(warframe_from_neuroptics("Braton Prime Stock"), None);
+        assert_eq!(
+            part_label("Volt Prime", "Volt Prime Chassis Blueprint"),
+            Some("Chassis Blueprint")
+        );
+        assert_eq!(part_label("Mag Prime", "Mag Prime Barrel"), None);
+    }
+
+    #[test]
+    fn picks_ideal_and_preferred() {
+        let neuro = "Volt Prime Neuroptics Blueprint";
+        let rows = [
+            reward("Lith V1 Relic", "Intact", neuro, "Rare", 2.0),
+            reward("Lith V1 Relic", "Radiant", neuro, "Rare", 10.0),
+            reward("Meso V2 Relic", "Intact", neuro, "Common", 25.33),
+            reward("Axi V3 Relic", "Intact", neuro, "Uncommon", 11.0),
+            reward(
+                "Meso V2 Relic",
+                "Intact",
+                "Volt Prime Systems Blueprint",
+                "Uncommon",
+                11.0,
+            ),
+            reward(
+                "Meso V2 Relic",
+                "Intact",
+                "Braton Prime Stock",
+                "Common",
+                25.33,
+            ),
+        ];
+        let sources = [
+            source("Lith V1 Relic", "Hepit", "Capture", None, 20.0),
+            source("Meso V2 Relic", "Ani", "Survival", Some("C"), 10.0),
+            source("Meso V2 Relic", "Ukko", "Capture", None, 5.0),
+            // Axi V3 has no source: vaulted
+        ];
+        let prefs = Preferences {
+            mission_types: ["Capture".to_string()].into(),
+        };
+        let plan = build("Volt Prime", &rows, &sources, &prefs);
+
+        let parts: Vec<_> = plan.parts.iter().map(|p| p.part.as_str()).collect();
+        assert_eq!(parts, ["Neuroptics Blueprint", "Systems Blueprint"]);
+
+        let p = &plan.parts[0];
+        // Meso V2: 10% × 25.33% = 2.533% beats Lith V1: 20% × 2% = 0.4%.
+        let ideal = p.ideal.as_ref().unwrap();
+        assert_eq!(
+            (ideal.relic.as_str(), ideal.mission.node.as_str()),
+            ("Meso V2 Relic", "Ani")
+        );
+        assert!((ideal.part_chance - 2.533).abs() < 1e-9);
+        // Preferred (Capture only): Meso V2 at Ukko, 5% × 25.33% = 1.2665%.
+        let preferred = p.preferred.as_ref().unwrap();
+        assert_eq!(preferred.mission.node, "Ukko");
+
+        assert_eq!(p.relics.last().unwrap().relic, "Axi V3 Relic");
+        assert!(p.relics.last().unwrap().vaulted);
+        let lith = p
+            .relics
+            .iter()
+            .find(|r| r.relic == "Lith V1 Relic")
+            .unwrap();
+        assert_eq!(lith.chance_radiant, Some(10.0));
+    }
+
+    #[test]
+    fn tie_goes_to_faster_rotation() {
+        let rows = [reward(
+            "Lith V1 Relic",
+            "Intact",
+            "Volt Prime Blueprint",
+            "Rare",
+            2.0,
+        )];
+        let sources = [
+            source("Lith V1 Relic", "Slow", "Survival", Some("C"), 10.0),
+            source("Lith V1 Relic", "Fast", "Survival", Some("A"), 10.0),
+        ];
+        let plan = build("Volt Prime", &rows, &sources, &Preferences::default());
+        let p = &plan.parts[0];
+        assert_eq!(p.ideal.as_ref().unwrap().mission.node, "Fast");
+        assert!(p.preferred.is_none(), "no preferred types set");
+    }
+}

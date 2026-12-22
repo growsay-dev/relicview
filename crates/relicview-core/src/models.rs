@@ -1,0 +1,188 @@
+//! Plain data types shared by the API, database, service and UI layers.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+/// One row of a drop table: `item` drops from `place` with `chance` percent.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, sqlx::FromRow)]
+pub struct DropEntry {
+    pub place: String,
+    pub item: String,
+    pub rarity: Option<String>,
+    pub chance: f64,
+}
+
+// ---- Full drop-table dump, normalized ------------------------------------------------
+
+/// Version of the downloaded drop data (from `info.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct DataInfo {
+    pub hash: String,
+    /// When Digital Extremes last changed the drop tables, in Unix milliseconds.
+    pub modified: i64,
+}
+
+impl DataInfo {
+    /// `modified` as a UTC calendar date, e.g. "2026-12-17".
+    pub fn modified_date(&self) -> String {
+        let (y, m, d) = civil_from_days(self.modified.div_euclid(86_400_000));
+        format!("{y:04}-{m:02}-{d:02}")
+    }
+}
+
+/// Days since 1970-01-01 to (year, month, day). Howard Hinnant's algorithm; avoids
+/// pulling in a date library for one label.
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// A star-chart node and what it rewards.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MissionNode {
+    pub planet: String,
+    pub node: String,
+    /// "Survival", "Capture", ... as the drop tables name it.
+    pub game_mode: String,
+    pub is_event: bool,
+    pub rewards: Vec<MissionReward>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MissionReward {
+    /// "A", "B", "C" for rotation-based (endless) missions, `None` for a single
+    /// end-of-mission reward.
+    pub rotation: Option<String>,
+    pub item: String,
+    pub rarity: String,
+    /// Percent chance that one reward from this table is `item`.
+    pub chance: f64,
+}
+
+/// A relic's reward table at one refinement level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RelicTable {
+    pub tier: String,
+    pub name: String,
+    /// "Intact", "Exceptional", "Flawless" or "Radiant".
+    pub refinement: String,
+    pub rewards: Vec<RelicReward>,
+}
+
+impl RelicTable {
+    /// The name missions use for this relic, e.g. "Axi A6 Relic".
+    pub fn full_name(&self) -> String {
+        relic_full_name(&self.tier, &self.name)
+    }
+}
+
+pub fn relic_full_name(tier: &str, name: &str) -> String {
+    format!("{tier} {name} Relic")
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RelicReward {
+    pub item: String,
+    pub rarity: String,
+    pub chance: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DropData {
+    pub info: Option<DataInfo>,
+    pub missions: Vec<MissionNode>,
+    pub relics: Vec<RelicTable>,
+}
+
+// ---- User preferences ------------------------------------------------------------------
+
+/// Settings the user changes in the app (stored in the database, not the config file).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Preferences {
+    /// Mission types (game modes) the player likes to run, e.g. "Capture", "Survival".
+    #[serde(default)]
+    pub mission_types: BTreeSet<String>,
+}
+
+// ---- Warframe farming plan -------------------------------------------------------------
+
+/// Where to farm one relic.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MissionOption {
+    pub planet: String,
+    pub node: String,
+    pub game_mode: String,
+    pub rotation: Option<String>,
+    /// Percent chance per reward that the reward is this relic.
+    pub relic_chance: f64,
+}
+
+/// One relic that contains a wanted part.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RelicOption {
+    pub relic: String,
+    /// Rarity of the part inside the relic.
+    pub rarity: String,
+    /// Percent chance of the part when opening the relic at Intact / Radiant.
+    pub chance_intact: f64,
+    pub chance_radiant: Option<f64>,
+    /// No current mission drops this relic.
+    pub vaulted: bool,
+    /// Best mission for this relic overall.
+    pub ideal: Option<MissionOption>,
+    /// Best mission for this relic among the preferred mission types.
+    pub preferred: Option<MissionOption>,
+}
+
+/// The best way to get a part: a relic plus where to farm it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FarmOption {
+    pub relic: String,
+    pub mission: MissionOption,
+    /// Percent chance per mission reward of getting a relic *and* the part from it
+    /// (opened Intact): relic chance × part chance.
+    pub part_chance: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PartPlan {
+    /// Full item name, e.g. "Volt Prime Neuroptics Blueprint".
+    pub item: String,
+    /// Short label, e.g. "Neuroptics Blueprint".
+    pub part: String,
+    pub relics: Vec<RelicOption>,
+    pub ideal: Option<FarmOption>,
+    pub preferred: Option<FarmOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WarframePlan {
+    /// e.g. "Volt Prime".
+    pub warframe: String,
+    pub parts: Vec<PartPlan>,
+    pub preferred_types: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates() {
+        let info = |ms| DataInfo {
+            hash: String::new(),
+            modified: ms,
+        };
+        assert_eq!(info(0).modified_date(), "1970-01-01");
+        assert_eq!(info(951_782_400_000).modified_date(), "2000-02-29");
+        assert_eq!(info(1_797_517_349_000).modified_date(), "2026-12-17");
+    }
+}

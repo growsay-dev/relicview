@@ -1,0 +1,279 @@
+//! Warframe page: pick a Prime warframe, see the relics for each part and where to farm them.
+
+use eframe::egui::{self, RichText};
+use relicview_core::{FarmOption, PartPlan, RelicOption, WarframePlan};
+
+use super::format;
+use super::tasks::Tasks;
+
+#[derive(Default)]
+pub struct WarframesPage {
+    pub list: Vec<String>,
+    filter: String,
+    pub selected: Option<String>,
+    plan: Option<WarframePlan>,
+    loading: bool,
+    error: Option<String>,
+    /// Name from `--warframe`, selected once the list has loaded.
+    pending: Option<String>,
+}
+
+impl WarframesPage {
+    pub fn with_pending(name: Option<String>) -> Self {
+        Self {
+            pending: name,
+            ..Default::default()
+        }
+    }
+
+    pub fn on_list(&mut self, list: Vec<String>, tasks: &Tasks) {
+        if let Some(wanted) = self.pending.as_deref().map(normalize)
+            && let Some(found) = list.iter().find(|n| normalize(n) == wanted)
+        {
+            self.pending = None;
+            self.selected = Some(found.clone());
+            self.plan = None;
+            self.list = list;
+            self.reload(tasks);
+            return;
+        }
+        if let Some(sel) = &self.selected
+            && !list.contains(sel)
+        {
+            self.selected = None;
+            self.plan = None;
+        }
+        self.list = list;
+    }
+
+    pub fn on_plan(&mut self, warframe: String, result: anyhow::Result<WarframePlan>) {
+        // Ignore answers for a warframe that is no longer selected.
+        if self.selected.as_ref() != Some(&warframe) {
+            return;
+        }
+        self.loading = false;
+        match result {
+            Ok(plan) => {
+                self.plan = Some(plan);
+                self.error = None;
+            }
+            Err(e) => self.error = Some(format!("{e:#}")),
+        }
+    }
+
+    /// Nothing loading or waiting to be selected (used by the debug screenshot).
+    pub fn is_settled(&self) -> bool {
+        !self.loading && self.pending.is_none() && (self.selected.is_none() || self.plan.is_some())
+    }
+
+    /// Recompute the plan, e.g. after preferences or data changed.
+    pub fn reload(&mut self, tasks: &Tasks) {
+        if let Some(w) = self.selected.clone() {
+            self.loading = true;
+            tasks.load_plan(w);
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks) {
+        egui::Panel::left("warframe_list")
+            .resizable(true)
+            .default_size(190.0)
+            .show(ui, |ui| self.show_list(ui, tasks));
+        egui::CentralPanel::default().show(ui, |ui| self.show_detail(ui));
+    }
+
+    fn show_list(&mut self, ui: &mut egui::Ui, tasks: &Tasks) {
+        ui.add_space(6.0);
+        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter warframes"));
+        ui.add_space(4.0);
+        let filter = self.filter.trim().to_lowercase();
+        let mut clicked = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            if self.list.is_empty() {
+                ui.weak("No warframes yet. Drop data is downloading…");
+            }
+            for name in self
+                .list
+                .iter()
+                .filter(|n| n.to_lowercase().contains(&filter))
+            {
+                let selected = self.selected.as_ref() == Some(name);
+                if ui.selectable_label(selected, name.as_str()).clicked() && !selected {
+                    clicked = Some(name.clone());
+                }
+            }
+        });
+        if let Some(name) = clicked {
+            self.selected = Some(name);
+            self.plan = None;
+            self.reload(tasks);
+        }
+    }
+
+    fn show_detail(&self, ui: &mut egui::Ui) {
+        let Some(name) = &self.selected else {
+            ui.centered_and_justified(|ui| ui.weak("Select a warframe."));
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.heading(name);
+            if self.loading {
+                ui.spinner();
+            }
+        });
+        if let Some(e) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        let Some(plan) = self.plan.as_ref().filter(|p| &p.warframe == name) else {
+            return;
+        };
+        if plan.preferred_types.is_empty() {
+            ui.weak("No preferred mission types set: choose some in Settings to get a preferred mission.");
+        } else {
+            ui.weak(format!(
+                "Preferred mission types: {}",
+                plan.preferred_types.join(", ")
+            ));
+        }
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for part in &plan.parts {
+                    show_part(ui, part, !plan.preferred_types.is_empty());
+                    ui.add_space(8.0);
+                }
+            });
+    }
+}
+
+/// "volt", "Volt Prime", " VOLT " -> "volt"
+fn normalize(name: &str) -> String {
+    let n = name.trim().to_lowercase();
+    n.strip_suffix(" prime").unwrap_or(&n).to_owned()
+}
+
+fn show_part(ui: &mut egui::Ui, part: &PartPlan, has_prefs: bool) {
+    ui.group(|ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(&part.part).size(17.0).strong());
+        egui::Grid::new(("best", &part.item))
+            .num_columns(2)
+            .spacing([12.0, 2.0])
+            .show(ui, |ui| {
+                ui.strong("Ideal");
+                farm_line(
+                    ui,
+                    part.ideal.as_ref(),
+                    part,
+                    "All relics for this part are vaulted.",
+                );
+                ui.end_row();
+                ui.strong("Preferred");
+                let missing = if has_prefs {
+                    "None of your preferred mission types drop these relics."
+                } else {
+                    "Set preferred mission types in Settings."
+                };
+                farm_line(ui, part.preferred.as_ref(), part, missing);
+                ui.end_row();
+            });
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(format!("Relics ({})", part.relics.len()))
+            .id_salt(("relics", &part.item))
+            .default_open(true)
+            .show(ui, |ui| relic_table(ui, part));
+    });
+}
+
+fn farm_line(ui: &mut egui::Ui, farm: Option<&FarmOption>, part: &PartPlan, missing: &str) {
+    match farm {
+        Some(f) => {
+            let intact = part
+                .relics
+                .iter()
+                .find(|r| r.relic == f.relic)
+                .map(|r| r.chance_intact);
+            ui.label(format!(
+                "{} — {} ({} per reward)",
+                format::mission(&f.mission),
+                f.relic,
+                format::percent(f.part_chance)
+            ))
+            .on_hover_text(format::farm_tooltip(f, intact));
+        }
+        None => {
+            ui.weak(missing);
+        }
+    }
+}
+
+fn relic_table(ui: &mut egui::Ui, part: &PartPlan) {
+    egui::Grid::new(("relic_table", &part.item))
+        .striped(true)
+        .num_columns(6)
+        .spacing([16.0, 4.0])
+        .show(ui, |ui| {
+            for h in [
+                "Relic",
+                "Rarity",
+                "Intact",
+                "Radiant",
+                "Ideal mission",
+                "Preferred mission",
+            ] {
+                ui.strong(h);
+            }
+            ui.end_row();
+            for r in &part.relics {
+                relic_row(ui, r);
+                ui.end_row();
+            }
+        });
+}
+
+fn relic_row(ui: &mut egui::Ui, r: &RelicOption) {
+    let text = |s: String| {
+        if r.vaulted {
+            RichText::new(s).weak()
+        } else {
+            RichText::new(s)
+        }
+    };
+    ui.label(if r.vaulted {
+        RichText::new(&r.relic).weak()
+    } else {
+        RichText::new(&r.relic).strong()
+    });
+    ui.label(text(r.rarity.clone()));
+    ui.label(text(format::percent(r.chance_intact)));
+    ui.label(text(
+        r.chance_radiant
+            .map(format::percent)
+            .unwrap_or_else(|| "-".into()),
+    ));
+    if r.vaulted {
+        ui.weak("Vaulted")
+            .on_hover_text("No current mission drops this relic.");
+        ui.weak("—");
+        return;
+    }
+    for m in [&r.ideal, &r.preferred] {
+        match m {
+            Some(m) => {
+                ui.label(format!(
+                    "{} ({})",
+                    format::mission(m),
+                    format::percent(m.relic_chance)
+                ))
+                .on_hover_text(format!(
+                    "{} chance per reward that it's this relic",
+                    format::percent(m.relic_chance)
+                ));
+            }
+            None => {
+                ui.weak("—");
+            }
+        }
+    }
+}

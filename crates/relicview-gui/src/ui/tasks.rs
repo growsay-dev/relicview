@@ -1,0 +1,80 @@
+//! Running async work off the UI thread.
+//!
+//! The UI never waits: it calls [`Tasks::run`], the future runs on the tokio runtime, and
+//! the [`Event`] it produces arrives through a channel that the app drains once per frame.
+
+use std::future::Future;
+use std::sync::mpsc::Sender;
+
+use eframe::egui;
+use relicview_core::{
+    DataInfo, Preferences, RefreshOutcome, RelicService, SearchResult, WarframePlan,
+};
+use tokio::runtime::Handle;
+
+/// Results of background work, sent back to the UI.
+pub enum Event {
+    DataInfo(anyhow::Result<Option<DataInfo>>),
+    Refreshed(anyhow::Result<RefreshOutcome>),
+    Warframes(anyhow::Result<Vec<String>>),
+    Plan {
+        warframe: String,
+        result: anyhow::Result<WarframePlan>,
+    },
+    Preferences(anyhow::Result<Preferences>),
+    PreferencesSaved(anyhow::Result<()>),
+    MissionTypes(anyhow::Result<Vec<String>>),
+    Search(anyhow::Result<SearchResult>),
+}
+
+#[derive(Clone)]
+pub struct Tasks {
+    rt: Handle,
+    tx: Sender<Event>,
+    ctx: egui::Context,
+    service: RelicService,
+}
+
+impl Tasks {
+    pub fn new(rt: Handle, tx: Sender<Event>, ctx: egui::Context, service: RelicService) -> Self {
+        Self {
+            rt,
+            tx,
+            ctx,
+            service,
+        }
+    }
+
+    /// Run `job` with the service in the background and deliver its event.
+    pub fn run<F, Fut>(&self, job: F)
+    where
+        F: FnOnce(RelicService) -> Fut,
+        Fut: Future<Output = Event> + Send + 'static,
+    {
+        let fut = job(self.service.clone());
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn(async move {
+            let _ = tx.send(fut.await);
+            ctx.request_repaint(); // wake the UI so it picks up the event
+        });
+    }
+
+    pub fn load_warframes(&self) {
+        self.run(|s| async move { Event::Warframes(s.warframes().await) });
+    }
+
+    pub fn load_plan(&self, warframe: String) {
+        self.run(|s| async move {
+            let result = s.warframe_plan(&warframe).await;
+            Event::Plan { warframe, result }
+        });
+    }
+
+    pub fn load_mission_types(&self) {
+        self.run(|s| async move { Event::MissionTypes(s.mission_types().await) });
+    }
+
+    pub fn refresh(&self, force: bool) {
+        self.run(move |s| async move { Event::Refreshed(s.refresh_drop_data(force).await) });
+    }
+}

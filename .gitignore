@@ -1,0 +1,37 @@
+# Build output
+/target
+debug/
+# Windows (MSVC) debug symbols
+*.pdb
+# rustfmt backups, cargo-mutants output, compiler crash dumps
+**/*.rs.bk
+**/mutants.out*/
+rustc-ice-*.txt
+
+# Packaging output (scripts/package-*.sh)
+/dist
+
+# IDEs and editors: RustRover/IntelliJ rebuild their project from Cargo.toml
+.idea/
+.vscode/
+*.iml
+*.swp
+*~
+
+# OS clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local data that should never be committed: the app keeps its database in the
+# user data directory, but a --set db.file_name or a test run could drop one here
+*.db
+*.db-shm
+*.db-wal
+
+# Debug screenshots (RELICVIEW_SCREENSHOT)
+*.ppm
+
+# Local environment overrides
+.env
+.env.*

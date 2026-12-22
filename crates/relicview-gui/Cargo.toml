@@ -1,0 +1,22 @@
+[package]
+name = "relicview-gui"
+description = "RelicView desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "relicview"
+path = "src/main.rs"
+
+[dependencies]
+relicview-core = { workspace = true, features = ["clap"] }
+anyhow.workspace = true
+clap.workspace = true
+eframe.workspace = true
+figment.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+winresource = "0.1.34"

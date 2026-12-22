@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RelicView
+Comment=Browse Warframe relic and drop data
+Exec=relicview %U
+Terminal=false
+Categories=Game;
+# Must match the app_id set in crates/relicview-gui/src/main.rs, so KDE groups the
+# window under this launcher and window-memory keeps keying it as "relicview".
+Icon=relicview
+StartupWMClass=relicview

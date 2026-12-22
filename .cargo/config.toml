@@ -1,0 +1,9 @@
+# Shortcuts: `cargo gui -- --width 1200`, `cargo cli -- search "Axi A6"`
+[alias]
+gui = "run -p relicview-gui --"
+cli = "run -p relicview-cli --"
+
+# Cross-compiling for Windows from Linux (needs mingw-w64-gcc):
+#   cargo build --release --target x86_64-pc-windows-gnu
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
