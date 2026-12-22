@@ -12,7 +12,8 @@ quick lookups and scripting.
 - **Arsenal → Warframes.** The Arsenal tab groups your gear into sub-tabs; the first,
   **Warframes**, covers Prime warframes. For each part (Blueprint, Neuroptics, Chassis,
   Systems) of a Prime warframe, see:
-  - every relic containing it, with the part's rarity and drop chance at Intact and Radiant
+  - every relic containing it, with the part's rarity and drop chance at your chosen
+    refinement
   - which relics are vaulted, meaning no current mission drops them
   - the **ideal** mission: the best place to farm, of any mission type
   - the **preferred** mission: the best place among the mission types you like to run
@@ -29,6 +30,16 @@ quick lookups and scripting.
   relics (e.g. Axi B10), so their pages show their full contents. A featured Prime's page
   links the relics Varzia sells for it, and other vaulted Primes show when they were last
   in Resurgence.
+- **Squad drop chances.** Every page with relic chances (Arsenal, Relics, Search) has a
+  **Players** dropdown, 1 to 4 (4 by default). Chances are shown for a squad where
+  everyone opens the same relic at the same refinement: each player can pick any reward
+  revealed in the squad, so the chance is 1 − (1 − p)^players. A 2% Rare becomes about
+  7.8% with 4 players. The choice is remembered and shared by all pages.
+- **Refinement.** Next to Players, a **Refinement** dropdown (Intact, Exceptional,
+  Flawless, Radiant; Intact by default) picks the refinement you open relics at. Warframe
+  pages show each relic's chance at that refinement and choose the ideal and preferred
+  missions with it, since refining makes Commons less likely and Uncommons and Rares more
+  likely. Relic pages list all four refinements and highlight the chosen one.
 - **Mission preferences.** Tick the mission types you enjoy (Survival, Capture, Defense…)
   and RelicView remembers them.
 - **Search.** Look up any relic, item or mission across all drop tables.
@@ -101,12 +112,16 @@ messages to stderr, so it can be piped (`--json` for machine-readable output).
 
 ```
 relicview-cli warframe volt              # parts, relics, ideal and preferred missions
+relicview-cli warframe volt --refinement radiant --players 1   # override saved choices
 relicview-cli warframe volt --json
 relicview-cli warframes --farmable       # list Prime warframes (omit --farmable to include vaulted)
 relicview-cli relic "Axi A6"             # relic contents and where to farm it
 relicview-cli relics --farmable          # list relics (omit --farmable to include vaulted)
 relicview-cli resurgence                 # current Prime Resurgence rotation (--json too)
+relicview-cli relic "Axi A6" --players 1 # chances for one relic opened solo (1-4)
 relicview-cli prefs set survival capture # preferred mission types (prefs show / clear)
+relicview-cli prefs players 4            # default squad size for relic chances
+relicview-cli prefs refinement radiant   # default refinement for warframe plans
 relicview-cli search "Axi A6"            # search all drop tables
 relicview-cli refresh                    # check for new drop tables
 relicview-cli paths                      # where settings and data are stored

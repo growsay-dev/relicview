@@ -7,6 +7,7 @@
 pub mod warframes;
 
 use eframe::egui;
+use relicview_core::ChanceSettings;
 
 use super::nav::Nav;
 use super::tasks::Tasks;
@@ -46,8 +47,13 @@ impl ArsenalPage {
     }
 
     /// Draw the sub-tab bar and the current sub-tab. Returns a link the user clicked, if
-    /// it points to another page.
-    pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks) -> Option<Nav> {
+    /// it points to another page. `chances` are the chance-settings preferences.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tasks: &Tasks,
+        chances: &mut ChanceSettings,
+    ) -> Option<Nav> {
         let tab_bar_frame =
             egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 5));
         egui::Panel::top("arsenal_tabs")
@@ -55,7 +61,7 @@ impl ArsenalPage {
             .show(ui, |ui| self.show_tab_bar(ui));
 
         match self.current_tab {
-            ArsenalTab::Warframes => self.warframes.show(ui, tasks),
+            ArsenalTab::Warframes => self.warframes.show(ui, tasks, chances),
         }
     }
 

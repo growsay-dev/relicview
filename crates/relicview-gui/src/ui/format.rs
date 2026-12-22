@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use relicview_core::rotations;
-use relicview_core::{FarmOption, MissionOption};
+use relicview_core::{FarmOption, MissionOption, Refinement};
 
 /// What it takes to get this rotation's reward in this mission type, for tooltips.
 pub fn rotation_hint(game_mode: &str, rotation: Option<&str>) -> String {
@@ -48,9 +48,11 @@ pub fn mission(m: &MissionOption) -> String {
     s
 }
 
-pub fn farm_tooltip(f: &FarmOption, chance_intact: Option<f64>) -> String {
-    let part = chance_intact
-        .map(|c| format!(" × {} part chance (Intact)", percent(c)))
+/// How a farm's "per reward" chance is made up, plus what earns the mission's rotation.
+/// `part_chance` is the part's chance from the relic at `refinement`.
+pub fn farm_tooltip(f: &FarmOption, part_chance: Option<f64>, refinement: Refinement) -> String {
+    let part = part_chance
+        .map(|c| format!(" × {} part chance ({refinement})", percent(c)))
         .unwrap_or_default();
     format!(
         "Per mission reward: {} chance of {}{part} = {}\n\n{}",

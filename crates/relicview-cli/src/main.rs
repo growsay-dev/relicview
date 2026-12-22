@@ -7,8 +7,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use relicview_core::args::ConfigArgs;
 use relicview_core::{
-    AppDirs, DropEntry, FarmOption, MissionOption, RefreshOutcome, RelicDetail, RelicService,
-    Source, WarframePlan, logging,
+    AppDirs, ChanceSettings, DropEntry, FarmOption, MissionOption, Refinement, RefreshOutcome,
+    RelicDetail, RelicService, Source, WarframePlan, logging,
 };
 
 #[derive(Debug, Parser)]
@@ -57,6 +57,13 @@ enum Command {
     Warframe {
         /// Warframe name, e.g. "Volt" or "Volt Prime" (case-insensitive).
         name: String,
+        /// Squad size (1-4) for the relic chances; defaults to the saved preference (4).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=4))]
+        players: Option<u8>,
+        /// Refinement the relics are opened at: intact, exceptional, flawless or radiant;
+        /// defaults to the saved preference (intact).
+        #[arg(long)]
+        refinement: Option<Refinement>,
         /// Print JSON instead of text.
         #[arg(long)]
         json: bool,
@@ -70,6 +77,10 @@ enum Command {
     /// Show a relic's contents and where to farm it, e.g. `relic "Axi A6"`.
     Relic {
         name: String,
+        /// Squad size (1-4) for the chances; defaults to the saved preference (4). Every
+        /// refinement is listed, so there's no --refinement here.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=4))]
+        players: Option<u8>,
         /// Print JSON instead of text.
         #[arg(long)]
         json: bool,
@@ -97,6 +108,13 @@ enum PrefsAction {
     Set { mission_types: Vec<String> },
     /// Clear the preferred mission types.
     Clear,
+    /// Set the squad size (1-4) that relic chances are shown for, e.g. `prefs players 4`.
+    Players {
+        #[arg(value_parser = clap::value_parser!(u8).range(1..=4))]
+        count: u8,
+    },
+    /// Set the refinement that warframe plans use, e.g. `prefs refinement radiant`.
+    Refinement { refinement: Refinement },
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -163,10 +181,16 @@ async fn run() -> Result<()> {
                 writeln!(out, "{}{tag}", w.name)?;
             }
         }
-        Command::Warframe { name, json } => {
+        Command::Warframe {
+            name,
+            players,
+            refinement,
+            json,
+        } => {
             let service = open_with_data(&cfg, &dirs).await?;
             let warframe = resolve_warframe(&service, &name).await?;
-            let plan = service.warframe_plan(&warframe).await?;
+            let chances = chance_settings(&service, players, refinement).await?;
+            let plan = service.warframe_plan(&warframe, Some(chances)).await?;
             let mut out = io::stdout().lock();
             if json {
                 serde_json::to_writer_pretty(&mut out, &plan)?;
@@ -186,10 +210,15 @@ async fn run() -> Result<()> {
                 writeln!(out, "{}{tag}", r.name)?;
             }
         }
-        Command::Relic { name, json } => {
+        Command::Relic {
+            name,
+            players,
+            json,
+        } => {
             let service = open_with_data(&cfg, &dirs).await?;
             let relic = resolve_relic(&service, &name).await?;
-            let detail = service.relic_detail(&relic).await?;
+            let chances = chance_settings(&service, players, None).await?;
+            let detail = service.relic_detail(&relic, Some(chances)).await?;
             let mut out = io::stdout().lock();
             if json {
                 serde_json::to_writer_pretty(&mut out, &detail)?;
@@ -239,6 +268,8 @@ async fn run() -> Result<()> {
                         "preferred mission types: {}",
                         join_or_none(&prefs.mission_types)
                     );
+                    println!("squad size: {}", prefs.chances.players());
+                    println!("refinement: {}", prefs.chances.refinement);
                     let types = service.mission_types().await?;
                     if types.is_empty() {
                         println!("available: (run `refresh` first)");
@@ -269,6 +300,20 @@ async fn run() -> Result<()> {
                     prefs.mission_types.clear();
                     service.set_preferences(&prefs).await?;
                     println!("preferred mission types cleared");
+                }
+                PrefsAction::Players { count } => {
+                    // Only the squad size changes; the app's other settings are kept.
+                    let mut prefs = service.preferences().await?;
+                    prefs.chances.squad_size = count;
+                    service.set_preferences(&prefs).await?;
+                    println!("squad size: {count}");
+                }
+                PrefsAction::Refinement { refinement } => {
+                    // Only the refinement changes; the app's other settings are kept.
+                    let mut prefs = service.preferences().await?;
+                    prefs.chances.refinement = refinement;
+                    service.set_preferences(&prefs).await?;
+                    println!("refinement: {refinement}");
                 }
             }
         }
@@ -357,9 +402,10 @@ fn print_relic(out: &mut impl Write, d: &RelicDetail) -> io::Result<()> {
         });
         writeln!(out, "  preferred: {preferred}")?;
     }
+    writeln!(out, "\n  {}", squad_note(d.chances.players()))?;
     writeln!(
         out,
-        "\n  {:<40} {:<9} {:>8} {:>12} {:>9} {:>8}",
+        "  {:<40} {:<9} {:>8} {:>12} {:>9} {:>8}",
         "ITEM", "RARITY", "INTACT", "EXCEPTIONAL", "FLAWLESS", "RADIANT"
     )?;
     for i in &d.items {
@@ -411,8 +457,40 @@ fn describe_farm(f: &FarmOption) -> String {
     )
 }
 
+/// The saved chance settings, with the command line's `--players` / `--refinement`
+/// applied on top.
+async fn chance_settings(
+    service: &RelicService,
+    players: Option<u8>,
+    refinement: Option<Refinement>,
+) -> Result<ChanceSettings> {
+    let mut chances = service.preferences().await?.chances;
+    if let Some(players) = players {
+        chances.squad_size = players;
+    }
+    if let Some(refinement) = refinement {
+        chances.refinement = refinement;
+    }
+    Ok(chances)
+}
+
+/// e.g. "chances for 4 players opening the same relic".
+fn squad_note(players: u8) -> String {
+    if players == 1 {
+        "chances for opening one relic solo".to_owned()
+    } else {
+        format!("chances for {players} players opening the same relic")
+    }
+}
+
 fn print_plan(out: &mut impl Write, plan: &WarframePlan) -> io::Result<()> {
     writeln!(out, "{}", plan.warframe)?;
+    writeln!(
+        out,
+        "{}, at {}",
+        squad_note(plan.chances.players()),
+        plan.chances.refinement.name().to_lowercase()
+    )?;
     writeln!(
         out,
         "preferred mission types: {}",
@@ -434,11 +512,8 @@ fn print_plan(out: &mut impl Write, plan: &WarframePlan) -> io::Result<()> {
                 "  preferred: (not available in preferred mission types)"
             )?,
         }
+        let refinement = plan.chances.refinement.name().to_lowercase();
         for r in &part.relics {
-            let radiant = r
-                .chance_radiant
-                .map(|c| format!("{c:.2}%"))
-                .unwrap_or_else(|| "-".into());
             let where_ = if r.vaulted {
                 "vaulted".to_string()
             } else {
@@ -446,8 +521,8 @@ fn print_plan(out: &mut impl Write, plan: &WarframePlan) -> io::Result<()> {
             };
             writeln!(
                 out,
-                "  {:<16} {:<9} intact {:>6.2}%  radiant {:>7}  {where_}",
-                r.relic, r.rarity, r.chance_intact, radiant
+                "  {:<16} {:<9} {refinement} {:>6.2}%  {where_}",
+                r.relic, r.rarity, r.chance
             )?;
         }
     }

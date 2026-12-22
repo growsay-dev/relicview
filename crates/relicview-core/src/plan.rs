@@ -10,9 +10,10 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::db::{RelicRewardRow, RelicSourceRow};
 use crate::models::{
-    FarmOption, MissionOption, PartPlan, Preferences, REFINEMENTS, RelicDetail, RelicItem,
+    FarmOption, MissionOption, PartPlan, Preferences, Refinement, RelicDetail, RelicItem,
     RelicOption, RelicSummary, WarframePlan, WarframeSummary,
 };
+use crate::squad::chance_for_squad;
 
 /// Part suffixes after "<Name> Prime ", in display order.
 pub const WARFRAME_PARTS: &[&str] = &[
@@ -113,8 +114,9 @@ pub fn relic_detail(
             rarity: String::new(),
             chances: [None; 4],
         });
-        if let Some(i) = REFINEMENTS.iter().position(|x| *x == r.refinement) {
-            entry.chances[i] = Some(r.chance);
+        if let Some(refinement) = Refinement::from_name(&r.refinement) {
+            let squad_chance = chance_for_squad(r.chance, prefs.chances.players());
+            entry.chances[refinement.index()] = Some(squad_chance);
         }
         if r.refinement == "Intact" {
             entry.rarity = r.rarity.clone();
@@ -154,6 +156,7 @@ pub fn relic_detail(
         items,
         sources: missions,
         preferred_types: prefs.mission_types.iter().cloned().collect(),
+        chances: prefs.chances,
     }
 }
 
@@ -192,7 +195,7 @@ fn best_farm(
             Some(FarmOption {
                 relic: r.relic.clone(),
                 mission: m.clone(),
-                part_chance: m.relic_chance * r.chance_intact / 100.0,
+                part_chance: m.relic_chance * r.chance / 100.0,
             })
         })
         .max_by(|a, b| {
@@ -220,20 +223,15 @@ pub fn build(
         });
     }
 
-    // item -> relic -> (intact row, radiant chance)
-    type Refinements<'a> = (Option<&'a RelicRewardRow>, Option<f64>);
-    let mut by_item: BTreeMap<&str, BTreeMap<&str, Refinements>> = BTreeMap::new();
-    for r in relic_rows {
-        let slot = by_item
-            .entry(&r.item)
-            .or_default()
-            .entry(&r.relic)
-            .or_default();
-        match r.refinement.as_str() {
-            "Intact" => slot.0 = Some(r),
-            "Radiant" => slot.1 = Some(r.chance),
-            _ => {}
-        }
+    // Only the rows at the chosen refinement matter: item -> relic -> that row.
+    let refinement = prefs.chances.refinement;
+    let players = prefs.chances.players();
+    let mut by_item: BTreeMap<&str, BTreeMap<&str, &RelicRewardRow>> = BTreeMap::new();
+    for r in relic_rows
+        .iter()
+        .filter(|r| r.refinement == refinement.name())
+    {
+        by_item.entry(&r.item).or_default().insert(&r.relic, r);
     }
 
     let mut parts: Vec<PartPlan> = by_item
@@ -242,14 +240,12 @@ pub fn build(
             let part = part_label(warframe, item)?.to_owned();
             let mut options: Vec<RelicOption> = relics
                 .into_iter()
-                .filter_map(|(relic, (intact, radiant))| {
-                    let intact = intact?;
+                .map(|(relic, row)| {
                     let missions = by_relic.get(relic).map(Vec::as_slice).unwrap_or_default();
-                    Some(RelicOption {
+                    RelicOption {
                         relic: relic.to_owned(),
-                        rarity: intact.rarity.clone(),
-                        chance_intact: intact.chance,
-                        chance_radiant: radiant,
+                        rarity: row.rarity.clone(),
+                        chance: chance_for_squad(row.chance, players),
                         vaulted: missions.is_empty(),
                         ideal: best_mission(missions.iter()),
                         preferred: best_mission(
@@ -257,20 +253,17 @@ pub fn build(
                                 .iter()
                                 .filter(|m| prefs.mission_types.contains(&m.game_mode)),
                         ),
-                    })
+                    }
                 })
                 .collect();
             // Farmable relics first, best first; vaulted relics last.
-            let score = |r: &RelicOption| {
-                r.ideal
-                    .as_ref()
-                    .map_or(0.0, |m| m.relic_chance * r.chance_intact)
-            };
+            let score =
+                |r: &RelicOption| r.ideal.as_ref().map_or(0.0, |m| m.relic_chance * r.chance);
             options.sort_by(|a, b| {
                 a.vaulted
                     .cmp(&b.vaulted)
                     .then_with(|| score(b).total_cmp(&score(a)))
-                    .then_with(|| b.chance_intact.total_cmp(&a.chance_intact))
+                    .then_with(|| b.chance.total_cmp(&a.chance))
                     .then_with(|| a.relic.cmp(&b.relic))
             });
             Some(PartPlan {
@@ -288,12 +281,14 @@ pub fn build(
         warframe: warframe.to_owned(),
         parts,
         preferred_types: prefs.mission_types.iter().cloned().collect(),
+        chances: prefs.chances,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ChanceSettings;
 
     fn reward(
         relic: &str,
@@ -373,6 +368,10 @@ mod tests {
         ];
         let prefs = Preferences {
             mission_types: ["Capture".to_string()].into(),
+            chances: ChanceSettings {
+                squad_size: 1, // the assertions below use single-relic chances
+                refinement: Refinement::Intact,
+            },
             ..Default::default()
         };
         let plan = build("Volt Prime", &rows, &sources, &prefs);
@@ -399,7 +398,20 @@ mod tests {
             .iter()
             .find(|r| r.relic == "Lith V1 Relic")
             .unwrap();
-        assert_eq!(lith.chance_radiant, Some(10.0));
+        assert_eq!(lith.chance, 2.0);
+
+        // At Radiant, only relics with a Radiant table count, at their Radiant chance.
+        let radiant = Preferences {
+            chances: ChanceSettings {
+                squad_size: 1,
+                refinement: Refinement::Radiant,
+            },
+            ..prefs.clone()
+        };
+        let plan = build("Volt Prime", &rows, &sources, &radiant);
+        let lith = &plan.parts[0].relics[0];
+        assert_eq!((lith.relic.as_str(), lith.chance), ("Lith V1 Relic", 10.0));
+        assert_eq!(plan.chances.refinement, Refinement::Radiant);
     }
 
     #[test]
@@ -455,6 +467,10 @@ mod tests {
         ];
         let prefs = Preferences {
             mission_types: ["Capture".to_string()].into(),
+            chances: ChanceSettings {
+                squad_size: 1, // the assertions below use single-relic chances
+                refinement: Refinement::Intact,
+            },
             ..Default::default()
         };
         let d = relic_detail("Axi V3 Relic", "Axi", &rows, &sources, &prefs);
@@ -524,9 +540,35 @@ mod tests {
             source("Lith V1 Relic", "Slow", "Survival", Some("C"), 10.0),
             source("Lith V1 Relic", "Fast", "Survival", Some("A"), 10.0),
         ];
-        let plan = build("Volt Prime", &rows, &sources, &Preferences::default());
+        let solo = Preferences {
+            chances: ChanceSettings {
+                squad_size: 1,
+                refinement: Refinement::Intact,
+            },
+            ..Default::default()
+        };
+        let plan = build("Volt Prime", &rows, &sources, &solo);
         let p = &plan.parts[0];
         assert_eq!(p.ideal.as_ref().unwrap().mission.node, "Fast");
         assert!(p.preferred.is_none(), "no preferred types set");
+    }
+
+    #[test]
+    fn relic_chances_are_for_the_whole_squad() {
+        let rows = vec![reward(
+            "Axi V3 Relic",
+            "Radiant",
+            "Volt Prime Blueprint",
+            "Rare",
+            10.0,
+        )];
+        let squad_of_four = Preferences::default();
+        let d = relic_detail("Axi V3 Relic", "Axi", &rows, &[], &squad_of_four);
+        assert_eq!(d.chances.squad_size, 4);
+        let radiant = d.items[0].chances[3].unwrap();
+        assert!(
+            (radiant - 34.39).abs() < 1e-9,
+            "1 - 0.9^4 = 34.39%, got {radiant}"
+        );
     }
 }

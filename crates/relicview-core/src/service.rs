@@ -6,7 +6,8 @@ use crate::api::{DropDataClient, WarframeStatClient};
 use crate::config::{AppConfig, AppDirs};
 use crate::db::Database;
 use crate::models::{
-    DataInfo, DropEntry, Preferences, RelicDetail, RelicSummary, WarframePlan, WarframeSummary,
+    ChanceSettings, DataInfo, DropEntry, Preferences, RelicDetail, RelicSummary, WarframePlan,
+    WarframeSummary,
 };
 use crate::plan;
 use crate::resurgence::Resurgence;
@@ -165,8 +166,14 @@ impl RelicService {
     }
 
     /// Relics for each of `warframe`'s parts, with the ideal and preferred mission for each.
-    pub async fn warframe_plan(&self, warframe: &str) -> Result<WarframePlan> {
-        let prefs = self.preferences().await?;
+    /// `chances` overrides the saved squad size and refinement for this plan only; `None`
+    /// uses the saved ones.
+    pub async fn warframe_plan(
+        &self,
+        warframe: &str,
+        chances: Option<ChanceSettings>,
+    ) -> Result<WarframePlan> {
+        let prefs = self.preferences_with_chances(chances).await?;
         let items: Vec<String> = self
             .db
             .relic_items_like(&format!("{warframe} %"))
@@ -199,9 +206,14 @@ impl RelicService {
         Ok(relics)
     }
 
-    /// Contents of a relic (e.g. "Axi A6 Relic") and where to farm it.
-    pub async fn relic_detail(&self, relic: &str) -> Result<RelicDetail> {
-        let prefs = self.preferences().await?;
+    /// Contents of a relic (e.g. "Axi A6 Relic") and where to farm it. `chances` works as
+    /// in [`Self::warframe_plan`].
+    pub async fn relic_detail(
+        &self,
+        relic: &str,
+        chances: Option<ChanceSettings>,
+    ) -> Result<RelicDetail> {
+        let prefs = self.preferences_with_chances(chances).await?;
         let rows = self.db.relic_contents(relic).await?;
         anyhow::ensure!(!rows.is_empty(), "no relic named `{relic}`");
         let tier = relic
@@ -269,6 +281,18 @@ impl RelicService {
             Some(json) => serde_json::from_str(&json)?,
             None => Preferences::default(),
         })
+    }
+
+    /// The saved preferences, with the chance settings replaced when some are given.
+    async fn preferences_with_chances(
+        &self,
+        chances: Option<ChanceSettings>,
+    ) -> Result<Preferences> {
+        let mut prefs = self.preferences().await?;
+        if let Some(chances) = chances {
+            prefs.chances = chances;
+        }
+        Ok(prefs)
     }
 
     pub async fn set_preferences(&self, prefs: &Preferences) -> Result<()> {

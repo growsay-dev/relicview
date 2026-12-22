@@ -2,8 +2,9 @@
 
 use eframe::egui::{self, RichText};
 use relicview_core::plan::warframe_for_part;
-use relicview_core::{REFINEMENTS, RelicDetail, RelicSummary, Resurgence};
+use relicview_core::{ChanceSettings, Refinement, RelicDetail, RelicSummary, Resurgence};
 
+use super::chance_picker;
 use super::format;
 use super::nav::Nav;
 use super::tasks::Tasks;
@@ -106,13 +107,21 @@ impl RelicsPage {
             && (self.selected.is_none() || self.detail.is_some())
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks, warframes: &[String]) -> Option<Nav> {
+    /// `chances` are the chance-settings preferences, changed by the dropdowns in the
+    /// header.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tasks: &Tasks,
+        warframes: &[String],
+        chances: &mut ChanceSettings,
+    ) -> Option<Nav> {
         egui::Panel::left("relic_list")
             .resizable(true)
             .default_size(190.0)
             .show(ui, |ui| self.show_list(ui, tasks));
         egui::CentralPanel::default()
-            .show(ui, |ui| self.show_detail(ui, warframes))
+            .show(ui, |ui| self.show_detail(ui, warframes, chances))
             .inner
     }
 
@@ -190,7 +199,12 @@ impl RelicsPage {
         }
     }
 
-    fn show_detail(&self, ui: &mut egui::Ui, warframes: &[String]) -> Option<Nav> {
+    fn show_detail(
+        &self,
+        ui: &mut egui::Ui,
+        warframes: &[String],
+        chances: &mut ChanceSettings,
+    ) -> Option<Nav> {
         let Some(name) = &self.selected else {
             ui.centered_and_justified(|ui| ui.weak("Select a relic."));
             return None;
@@ -214,6 +228,7 @@ impl RelicsPage {
             if self.loading {
                 ui.spinner();
             }
+            chance_picker::show_at_right(ui, "relics", chances);
         });
         if let Some(r) = resurgence {
             ui.label(
@@ -275,6 +290,13 @@ impl RelicsPage {
                 ui.group(|ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new("Contents").size(17.0).strong());
+                    ui.weak(format!(
+                        "{} {} is highlighted.",
+                        chance_picker::squad_note(d.chances.players()),
+                        d.chances.refinement
+                    ));
+                    let chosen = d.chances.refinement;
+                    let highlight = ui.visuals().selection.stroke.color;
                     egui::Grid::new("relic_contents")
                         .striped(true)
                         .num_columns(6)
@@ -282,8 +304,13 @@ impl RelicsPage {
                         .show(ui, |ui| {
                             ui.strong("Item");
                             ui.strong("Rarity");
-                            for r in REFINEMENTS {
-                                ui.strong(r);
+                            for refinement in Refinement::ALL {
+                                let header = RichText::new(refinement.name()).strong();
+                                if refinement == chosen {
+                                    ui.label(header.color(highlight));
+                                } else {
+                                    ui.label(header);
+                                }
                             }
                             ui.end_row();
                             for item in &d.items {
@@ -302,8 +329,16 @@ impl RelicsPage {
                                     }
                                 }
                                 ui.label(&item.rarity);
-                                for c in item.chances {
-                                    ui.label(c.map(format::percent).unwrap_or_else(|| "-".into()));
+                                for refinement in Refinement::ALL {
+                                    let chance = item.chances[refinement.index()];
+                                    let text = RichText::new(
+                                        chance.map(format::percent).unwrap_or_else(|| "-".into()),
+                                    );
+                                    if refinement == chosen {
+                                        ui.label(text.color(highlight).strong());
+                                    } else {
+                                        ui.label(text);
+                                    }
                                 }
                                 ui.end_row();
                             }

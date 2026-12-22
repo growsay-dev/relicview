@@ -3,9 +3,11 @@
 
 use eframe::egui::{self, RichText};
 use relicview_core::{
-    FarmOption, PartPlan, RelicOption, Resurgence, WarframePlan, WarframeSummary,
+    ChanceSettings, FarmOption, PartPlan, Refinement, RelicOption, Resurgence, WarframePlan,
+    WarframeSummary,
 };
 
+use crate::ui::chance_picker;
 use crate::ui::format;
 use crate::ui::nav::Nav;
 use crate::ui::tasks::Tasks;
@@ -97,13 +99,20 @@ impl WarframesPage {
         !self.loading && self.pending.is_none() && (self.selected.is_none() || self.plan.is_some())
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks) -> Option<Nav> {
+    /// `chances` are the chance-settings preferences, changed by the dropdowns in the
+    /// header.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tasks: &Tasks,
+        chances: &mut ChanceSettings,
+    ) -> Option<Nav> {
         egui::Panel::left("warframe_list")
             .resizable(true)
             .default_size(190.0)
             .show(ui, |ui| self.show_list(ui, tasks));
         egui::CentralPanel::default()
-            .show(ui, |ui| self.show_detail(ui))
+            .show(ui, |ui| self.show_detail(ui, chances))
             .inner
     }
 
@@ -163,7 +172,7 @@ impl WarframesPage {
         }
     }
 
-    fn show_detail(&self, ui: &mut egui::Ui) -> Option<Nav> {
+    fn show_detail(&self, ui: &mut egui::Ui, chances: &mut ChanceSettings) -> Option<Nav> {
         let Some(name) = &self.selected else {
             ui.centered_and_justified(|ui| ui.weak("Select a warframe."));
             return None;
@@ -173,6 +182,7 @@ impl WarframesPage {
             if self.loading {
                 ui.spinner();
             }
+            chance_picker::show_at_right(ui, "warframes", chances);
         });
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
@@ -189,18 +199,13 @@ impl WarframesPage {
                 plan.preferred_types.join(", ")
             ));
         }
+        ui.weak(chance_picker::chances_note(&plan.chances));
         ui.add_space(6.0);
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
                 for part in &plan.parts {
-                    nav = show_part(
-                        ui,
-                        part,
-                        !plan.preferred_types.is_empty(),
-                        self.resurgence.as_ref(),
-                    )
-                    .or(nav.take());
+                    nav = show_part(ui, plan, part, self.resurgence.as_ref()).or(nav.take());
                     ui.add_space(8.0);
                 }
             });
@@ -265,12 +270,15 @@ fn normalize(name: &str) -> String {
     n.strip_suffix(" prime").unwrap_or(&n).to_owned()
 }
 
+/// One part of `plan`: its ideal and preferred farm, and the relics that contain it.
 fn show_part(
     ui: &mut egui::Ui,
+    plan: &WarframePlan,
     part: &PartPlan,
-    has_prefs: bool,
     resurgence: Option<&Resurgence>,
 ) -> Option<Nav> {
+    let refinement = plan.chances.refinement;
+    let has_prefs = !plan.preferred_types.is_empty();
     let in_resurgence: Vec<&str> = part
         .relics
         .iter()
@@ -298,6 +306,7 @@ fn show_part(
                         ui,
                         part.ideal.as_ref(),
                         part,
+                        refinement,
                         "All relics for this part are vaulted.",
                     );
                 }
@@ -308,35 +317,41 @@ fn show_part(
                 } else {
                     "Set preferred mission types in Settings."
                 };
-                farm_line(ui, part.preferred.as_ref(), part, missing);
+                farm_line(ui, part.preferred.as_ref(), part, refinement, missing);
                 ui.end_row();
             });
         ui.add_space(4.0);
         egui::CollapsingHeader::new(format!("Relics ({})", part.relics.len()))
             .id_salt(("relics", &part.item))
             .default_open(true)
-            .show(ui, |ui| relic_table(ui, part, resurgence))
+            .show(ui, |ui| relic_table(ui, part, refinement, resurgence))
             .body_returned
             .flatten()
     })
     .inner
 }
 
-fn farm_line(ui: &mut egui::Ui, farm: Option<&FarmOption>, part: &PartPlan, missing: &str) {
+fn farm_line(
+    ui: &mut egui::Ui,
+    farm: Option<&FarmOption>,
+    part: &PartPlan,
+    refinement: Refinement,
+    missing: &str,
+) {
     match farm {
         Some(f) => {
-            let intact = part
+            let part_chance = part
                 .relics
                 .iter()
                 .find(|r| r.relic == f.relic)
-                .map(|r| r.chance_intact);
+                .map(|r| r.chance);
             ui.label(format!(
                 "{} — {} ({} per reward)",
                 format::mission(&f.mission),
                 f.relic,
                 format::percent(f.part_chance)
             ))
-            .on_hover_text(format::farm_tooltip(f, intact));
+            .on_hover_text(format::farm_tooltip(f, part_chance, refinement));
         }
         None => {
             ui.weak(missing);
@@ -344,17 +359,22 @@ fn farm_line(ui: &mut egui::Ui, farm: Option<&FarmOption>, part: &PartPlan, miss
     }
 }
 
-fn relic_table(ui: &mut egui::Ui, part: &PartPlan, resurgence: Option<&Resurgence>) -> Option<Nav> {
+/// The relics containing a part, with the part's chance at the plan's `refinement`.
+fn relic_table(
+    ui: &mut egui::Ui,
+    part: &PartPlan,
+    refinement: Refinement,
+    resurgence: Option<&Resurgence>,
+) -> Option<Nav> {
     egui::Grid::new(("relic_table", &part.item))
         .striped(true)
-        .num_columns(6)
+        .num_columns(5)
         .spacing([16.0, 4.0])
         .show(ui, |ui| {
             for h in [
                 "Relic",
                 "Rarity",
-                "Intact",
-                "Radiant",
+                refinement.name(),
                 "Ideal mission",
                 "Preferred mission",
             ] {
@@ -394,12 +414,7 @@ fn relic_row(ui: &mut egui::Ui, r: &RelicOption, resurgence: Option<&Resurgence>
         .clicked()
         .then(|| Nav::Relic(r.relic.clone()));
     ui.label(text(r.rarity.clone()));
-    ui.label(text(format::percent(r.chance_intact)));
-    ui.label(text(
-        r.chance_radiant
-            .map(format::percent)
-            .unwrap_or_else(|| "-".into()),
-    ));
+    ui.label(text(format::percent(r.chance)));
     if let Some(res) = resurgence.filter(|_| r.vaulted) {
         ui.label(RichText::new("Prime Resurgence").color(gold))
             .on_hover_text(format!(

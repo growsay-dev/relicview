@@ -12,14 +12,15 @@ pub mod rarity;
 pub mod resurgence;
 pub mod rotations;
 pub mod service;
+pub mod squad;
 
 #[cfg(feature = "clap")]
 pub mod args;
 
 pub use config::{AppConfig, AppDirs};
 pub use models::{
-    DataInfo, DropEntry, FarmOption, MissionOption, PartPlan, Preferences, REFINEMENTS,
-    RelicDetail, RelicItem, RelicOption, RelicSummary, WarframePlan, WarframeSummary,
+    ChanceSettings, DataInfo, DropEntry, FarmOption, MissionOption, PartPlan, Preferences,
+    Refinement, RelicDetail, RelicItem, RelicOption, RelicSummary, WarframePlan, WarframeSummary,
 };
 pub use resurgence::Resurgence;
 pub use service::{RefreshOutcome, RelicService, SearchResult, Source};

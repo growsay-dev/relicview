@@ -1,8 +1,10 @@
 //! Free-text search of the live drop API.
 
 use eframe::egui;
+use relicview_core::squad::{chance_for_squad, is_relic_place};
 use relicview_core::{DropEntry, SearchResult, Source};
 
+use super::chance_picker;
 use super::tasks::{Event, Tasks};
 
 #[derive(Default)]
@@ -30,8 +32,12 @@ impl SearchPage {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks) {
-        ui.heading("Search");
+    /// `players` is the squad-size preference; it applies to relic rows only.
+    pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks, players: &mut u8) {
+        ui.horizontal(|ui| {
+            ui.heading("Search");
+            chance_picker::show_players_at_right(ui, "search", players);
+        });
         ui.label("Search every drop table by relic, item or mission name.");
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -51,6 +57,12 @@ impl SearchPage {
             }
         });
         ui.label(&self.status);
+        if self.results.iter().any(|d| is_relic_place(&d.place)) {
+            ui.weak(format!(
+                "Relic rows: {} Mission rows are per reward.",
+                chance_picker::squad_note(*players)
+            ));
+        }
         ui.separator();
 
         egui::ScrollArea::both().show(ui, |ui| {
@@ -67,7 +79,13 @@ impl SearchPage {
                         ui.label(&d.place);
                         ui.label(&d.item);
                         ui.label(d.rarity.as_deref().unwrap_or("-"));
-                        ui.label(format!("{:.2}%", d.chance));
+                        if is_relic_place(&d.place) {
+                            let squad_chance = chance_for_squad(d.chance, *players);
+                            ui.label(format!("{squad_chance:.2}%"))
+                                .on_hover_text(format!("{:.2}% for one relic", d.chance));
+                        } else {
+                            ui.label(format!("{:.2}%", d.chance));
+                        }
                         ui.end_row();
                     }
                 });

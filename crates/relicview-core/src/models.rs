@@ -129,10 +129,101 @@ pub struct Preferences {
     /// `resurgence_color_auto` is off.
     #[serde(default)]
     pub resurgence_color: Option<String>,
+    /// Squad size and refinement that relic drop chances are shown for.
+    #[serde(default)]
+    pub chances: ChanceSettings,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// What relic drop chances are calculated for: how many players open the same relic,
+/// and at which refinement. Chosen with the dropdowns on the pages that show chances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ChanceSettings {
+    /// Players in the fissure squad, all opening the same relic (1-4); see
+    /// [`crate::squad`].
+    pub squad_size: u8,
+    /// The refinement everyone opens their relic at.
+    pub refinement: Refinement,
+}
+
+impl Default for ChanceSettings {
+    fn default() -> Self {
+        Self {
+            squad_size: crate::squad::DEFAULT_PLAYERS,
+            refinement: Refinement::Intact,
+        }
+    }
+}
+
+impl ChanceSettings {
+    /// The squad size, kept within 1-4 even if the saved value isn't.
+    pub fn players(&self) -> u8 {
+        self.squad_size
+            .clamp(crate::squad::MIN_PLAYERS, crate::squad::MAX_PLAYERS)
+    }
+}
+
+/// How far a relic has been refined with Void Traces. Higher refinements make the
+/// Uncommon and Rare items more likely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
+pub enum Refinement {
+    #[default]
+    Intact,
+    Exceptional,
+    Flawless,
+    Radiant,
+}
+
+impl Refinement {
+    /// Least refined first.
+    pub const ALL: [Refinement; 4] = [
+        Refinement::Intact,
+        Refinement::Exceptional,
+        Refinement::Flawless,
+        Refinement::Radiant,
+    ];
+
+    /// The name the drop data and the game use, e.g. "Radiant".
+    pub fn name(self) -> &'static str {
+        match self {
+            Refinement::Intact => "Intact",
+            Refinement::Exceptional => "Exceptional",
+            Refinement::Flawless => "Flawless",
+            Refinement::Radiant => "Radiant",
+        }
+    }
+
+    /// Position in [`Refinement::ALL`], e.g. for indexing [`RelicItem::chances`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The refinement with this name, ignoring case ("radiant" works too).
+    pub fn from_name(name: &str) -> Option<Refinement> {
+        Refinement::ALL
+            .into_iter()
+            .find(|r| r.name().eq_ignore_ascii_case(name))
+    }
+}
+
+impl std::fmt::Display for Refinement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Lets the CLI parse `--refinement radiant`.
+impl std::str::FromStr for Refinement {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Refinement::from_name(name)
+            .ok_or_else(|| "expected intact, exceptional, flawless or radiant".to_owned())
+    }
 }
 
 impl Default for Preferences {
@@ -145,6 +236,7 @@ impl Default for Preferences {
             light_mode: false,
             resurgence_color_auto: true,
             resurgence_color: None,
+            chances: ChanceSettings::default(),
         }
     }
 }
@@ -168,9 +260,10 @@ pub struct RelicOption {
     pub relic: String,
     /// Rarity of the part inside the relic.
     pub rarity: String,
-    /// Percent chance of the part when opening the relic at Intact / Radiant.
-    pub chance_intact: f64,
-    pub chance_radiant: Option<f64>,
+    /// Percent chance the squad gets the part when everyone opens this relic at the
+    /// plan's refinement (see [`crate::squad`]; for a squad of 1 it's the relic's own
+    /// chance).
+    pub chance: f64,
     /// No current mission drops this relic.
     pub vaulted: bool,
     /// Best mission for this relic overall.
@@ -185,7 +278,8 @@ pub struct FarmOption {
     pub relic: String,
     pub mission: MissionOption,
     /// Percent chance per mission reward of getting a relic *and* the part from it
-    /// (opened Intact): relic chance × part chance.
+    /// (opened by the whole squad at the plan's refinement): relic chance × squad part
+    /// chance.
     pub part_chance: f64,
 }
 
@@ -235,7 +329,8 @@ pub struct RelicItem {
     pub item: String,
     /// Rarity at Intact (Common / Uncommon / Rare).
     pub rarity: String,
-    /// Percent chance at Intact, Exceptional, Flawless, Radiant.
+    /// Percent chance the squad gets it at each refinement, in [`Refinement::ALL`] order
+    /// (see [`crate::squad`]).
     pub chances: [Option<f64>; 4],
 }
 
@@ -251,9 +346,9 @@ pub struct RelicDetail {
     /// Every non-event mission that drops it, best first.
     pub sources: Vec<MissionOption>,
     pub preferred_types: Vec<String>,
+    /// What the chances in `items` are for; `refinement` is the one the user chose.
+    pub chances: ChanceSettings,
 }
-
-pub const REFINEMENTS: [&str; 4] = ["Intact", "Exceptional", "Flawless", "Radiant"];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WarframePlan {
@@ -261,6 +356,8 @@ pub struct WarframePlan {
     pub warframe: String,
     pub parts: Vec<PartPlan>,
     pub preferred_types: Vec<String>,
+    /// What the relic chances are for.
+    pub chances: ChanceSettings,
 }
 
 #[cfg(test)]
@@ -273,6 +370,9 @@ mod tests {
         assert!(p.mission_types.contains("Survival"));
         assert!(!p.sidebar_collapsed && !p.hide_vaulted_warframes && !p.hide_vaulted_relics);
         assert!(!p.light_mode && p.resurgence_color_auto && p.resurgence_color.is_none());
+        assert_eq!(p.chances, ChanceSettings::default());
+        assert_eq!(p.chances.squad_size, 4);
+        assert_eq!(p.chances.refinement, Refinement::Intact);
         assert_eq!(
             p,
             Preferences {

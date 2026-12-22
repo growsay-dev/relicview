@@ -72,7 +72,7 @@ impl Tasks {
 
     pub fn load_plan(&self, warframe: String) {
         self.run(|s| async move {
-            let result = s.warframe_plan(&warframe).await;
+            let result = s.warframe_plan(&warframe, None).await;
             Event::Plan { warframe, result }
         });
     }
@@ -83,7 +83,7 @@ impl Tasks {
 
     pub fn load_relic(&self, relic: String) {
         self.run(|s| async move {
-            let result = s.relic_detail(&relic).await.map(Box::new);
+            let result = s.relic_detail(&relic, None).await.map(Box::new);
             Event::Relic { relic, result }
         });
     }

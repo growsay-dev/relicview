@@ -4,6 +4,7 @@
 //! no widget objects or listeners. Slow work runs in the background via [`tasks::Tasks`].
 
 mod arsenal;
+mod chance_picker;
 mod format;
 mod icons;
 mod nav;
@@ -39,6 +40,23 @@ pub struct DataState {
     pub refreshing: bool,
 }
 
+/// The preferences that change how farming plans and relic chances are calculated.
+/// When any of these change, the open plan and relic are recalculated.
+#[derive(Clone, PartialEq, Default)]
+struct PlanInputs {
+    mission_types: std::collections::BTreeSet<String>,
+    chances: relicview_core::ChanceSettings,
+}
+
+impl PlanInputs {
+    fn from_preferences(prefs: &Preferences) -> Self {
+        Self {
+            mission_types: prefs.mission_types.clone(),
+            chances: prefs.chances,
+        }
+    }
+}
+
 pub struct RelicViewApp {
     tasks: Tasks,
     rx: Receiver<Event>,
@@ -47,8 +65,8 @@ pub struct RelicViewApp {
     prefs: Preferences,
     /// Preferences have been read from the database (don't save defaults over them).
     prefs_loaded: bool,
-    /// Mission types as last saved: plans are only recomputed when these change.
-    saved_mission_types: std::collections::BTreeSet<String>,
+    /// Plan inputs as last saved: plans are only recalculated when these change.
+    saved_plan_inputs: PlanInputs,
     /// Recompute plans once the save in flight finishes.
     reload_after_save: bool,
     mission_types: Vec<String>,
@@ -100,7 +118,7 @@ impl RelicViewApp {
             },
             prefs: Preferences::default(),
             prefs_loaded: false,
-            saved_mission_types: Default::default(),
+            saved_plan_inputs: PlanInputs::default(),
             reload_after_save: false,
             mission_types: Vec::new(),
             error: None,
@@ -153,7 +171,7 @@ impl RelicViewApp {
                     if let Some(p) = self.ok(r) {
                         self.arsenal.warframes.hide_vaulted = p.hide_vaulted_warframes;
                         self.relics.hide_vaulted = p.hide_vaulted_relics;
-                        self.saved_mission_types = p.mission_types.clone();
+                        self.saved_plan_inputs = PlanInputs::from_preferences(&p);
                         self.prefs = p;
                         self.prefs_loaded = true;
                         self.settings.on_preferences_loaded();
@@ -246,8 +264,9 @@ impl RelicViewApp {
     fn save_preferences(&mut self) {
         // Until the saved preferences arrive, `self.prefs` holds defaults: don't overwrite.
         if self.prefs_loaded {
-            if self.prefs.mission_types != self.saved_mission_types {
-                self.saved_mission_types = self.prefs.mission_types.clone();
+            let plan_inputs = PlanInputs::from_preferences(&self.prefs);
+            if plan_inputs != self.saved_plan_inputs {
+                self.saved_plan_inputs = plan_inputs;
                 self.reload_after_save = true;
             }
             self.tasks.save_preferences(self.prefs.clone());
@@ -256,18 +275,12 @@ impl RelicViewApp {
 
     /// The pages own their "Hide vaulted" checkboxes; save them when they change.
     fn sync_page_preferences(&mut self) {
-        let (w, r) = (
-            self.arsenal.warframes.hide_vaulted,
-            self.relics.hide_vaulted,
-        );
-        if (w, r)
-            != (
-                self.prefs.hide_vaulted_warframes,
-                self.prefs.hide_vaulted_relics,
-            )
-        {
-            self.prefs.hide_vaulted_warframes = w;
-            self.prefs.hide_vaulted_relics = r;
+        let warframes_changed =
+            self.arsenal.warframes.hide_vaulted != self.prefs.hide_vaulted_warframes;
+        let relics_changed = self.relics.hide_vaulted != self.prefs.hide_vaulted_relics;
+        if warframes_changed || relics_changed {
+            self.prefs.hide_vaulted_warframes = self.arsenal.warframes.hide_vaulted;
+            self.prefs.hide_vaulted_relics = self.relics.hide_vaulted;
             self.save_preferences();
         }
     }
@@ -350,16 +363,22 @@ impl eframe::App for RelicViewApp {
         self.sidebar(ui);
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
 
+        // Pages with relic chances show "Refinement" and "Players" dropdowns that edit
+        // these preferences.
+        let chances_before = self.prefs.chances;
+        let chances = &mut self.prefs.chances;
+
         let mut nav = None;
         match self.page {
-            Page::Arsenal => nav = self.arsenal.show(ui, &self.tasks),
+            Page::Arsenal => nav = self.arsenal.show(ui, &self.tasks, chances),
             Page::Relics => {
-                nav = self
-                    .relics
-                    .show(ui, &self.tasks, &self.arsenal.warframes.names)
+                let warframe_names = &self.arsenal.warframes.names;
+                nav = self.relics.show(ui, &self.tasks, warframe_names, chances);
             }
             Page::Search => {
-                egui::CentralPanel::default().show(ui, |ui| self.search.show(ui, &self.tasks));
+                let players = &mut chances.squad_size;
+                egui::CentralPanel::default()
+                    .show(ui, |ui| self.search.show(ui, &self.tasks, players));
             }
             Page::Wiki => self.wiki.show(ui, &self.prefs.mission_types),
             Page::Settings => {
@@ -378,6 +397,9 @@ impl eframe::App for RelicViewApp {
                     }
                 }
             }
+        }
+        if self.prefs.chances != chances_before {
+            self.save_preferences();
         }
         self.sync_page_preferences();
         if let Some(nav) = nav {
