@@ -12,6 +12,7 @@ clap = ["dep:clap"]
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 clap = { workspace = true, optional = true }
 directories.workspace = true
 figment.workspace = true

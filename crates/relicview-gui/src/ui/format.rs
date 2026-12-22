@@ -1,6 +1,19 @@
 //! Text for missions and chances, shared by the pages.
 
+use chrono::{DateTime, Local, Utc};
 use relicview_core::{FarmOption, MissionOption};
+
+/// In the user's time zone, e.g. "Thu Jan 7, 12:20".
+pub fn local_time(t: DateTime<Utc>) -> String {
+    t.with_timezone(&Local)
+        .format("%a %b %-d, %H:%M")
+        .to_string()
+}
+
+/// Calendar date in the user's time zone, e.g. "2026-11-26".
+pub fn local_date(t: DateTime<Utc>) -> String {
+    t.with_timezone(&Local).format("%Y-%m-%d").to_string()
+}
 
 pub fn percent(p: f64) -> String {
     if p >= 10.0 {

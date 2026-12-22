@@ -11,12 +11,13 @@ mod screenshot;
 mod search;
 mod settings;
 mod tasks;
+mod theme;
 mod warframes;
 
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui;
-use relicview_core::{DataInfo, Preferences, RefreshOutcome, RelicService};
+use relicview_core::{DataInfo, Preferences, RefreshOutcome, RelicService, Resurgence};
 use tokio::runtime::Handle;
 
 use nav::{Nav, Page};
@@ -52,6 +53,9 @@ pub struct RelicViewApp {
     relics: relics::RelicsPage,
     search: search::SearchPage,
     screenshot: Option<screenshot::ScreenshotJob>,
+    resurgence: Option<Resurgence>,
+    /// When Resurgence was last requested (re-checked after the rotation ends).
+    resurgence_requested: Option<std::time::Instant>,
 }
 
 impl RelicViewApp {
@@ -65,6 +69,7 @@ impl RelicViewApp {
         tasks.load_mission_types();
         tasks.load_warframes();
         tasks.load_relics();
+        tasks.load_resurgence();
         tasks.refresh(false);
 
         let screenshot = screenshot::ScreenshotJob::from_env();
@@ -92,6 +97,8 @@ impl RelicViewApp {
             warframes: warframes::WarframesPage::with_pending(launch.warframe),
             relics: relics::RelicsPage::with_pending(launch.relic),
             search: Default::default(),
+            resurgence: None,
+            resurgence_requested: Some(std::time::Instant::now()),
         }
     }
 
@@ -146,6 +153,11 @@ impl RelicViewApp {
                     }
                 }
                 Event::Search(r) => self.search.on_result(r),
+                Event::Resurgence(r) => {
+                    // Keep the last known rotation if a check fails.
+                    let r = self.ok(r).unwrap_or_else(|| self.resurgence.clone());
+                    self.set_resurgence(r);
+                }
             }
         }
     }
@@ -159,6 +171,33 @@ impl RelicViewApp {
                 self.error = Some(format!("{e:#}"));
                 None
             }
+        }
+    }
+
+    fn set_resurgence(&mut self, r: Option<Resurgence>) {
+        self.resurgence = r.clone();
+        self.warframes.resurgence = r.clone();
+        self.relics.set_resurgence(r, &self.tasks);
+    }
+
+    /// When the current rotation ends, drop it and ask for the next one (at most every
+    /// 10 minutes, in case the API hasn't caught up yet).
+    fn check_resurgence_expiry(&mut self, ctx: &egui::Context) {
+        let now = chrono::Utc::now();
+        if let Some(r) = &self.resurgence {
+            if now < r.expiry {
+                let left = (r.expiry - now).to_std().unwrap_or_default();
+                ctx.request_repaint_after(left.min(std::time::Duration::from_secs(3600)));
+                return;
+            }
+            self.set_resurgence(None);
+        }
+        let due = self
+            .resurgence_requested
+            .is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(600));
+        if due {
+            self.resurgence_requested = Some(std::time::Instant::now());
+            self.tasks.load_resurgence();
         }
     }
 
@@ -217,6 +256,18 @@ impl RelicViewApp {
             } else {
                 ui.weak("No drop data yet");
             }
+            if let Some(r) = &self.resurgence {
+                ui.separator();
+                let gold = theme::gold(ui.visuals());
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Prime Resurgence: {} · until {}",
+                        r.warframes.join(", "),
+                        format::local_time(r.expiry)
+                    ))
+                    .color(gold),
+                );
+            }
             if let Some(e) = &self.error {
                 ui.separator();
                 ui.colored_label(ui.visuals().warn_fg_color, e);
@@ -231,6 +282,7 @@ impl RelicViewApp {
 impl eframe::App for RelicViewApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
+        self.check_resurgence_expiry(ui.ctx());
         if let Some(job) = &mut self.screenshot {
             let ready =
                 !self.data.refreshing && self.warframes.is_settled() && self.relics.is_settled();

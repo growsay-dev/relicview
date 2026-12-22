@@ -74,6 +74,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show the current Prime Resurgence rotation (Varzia's stock).
+    Resurgence {
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show or change saved preferences.
     Prefs {
         #[command(subcommand)]
@@ -190,6 +196,33 @@ async fn run() -> Result<()> {
                 writeln!(out)?;
             } else {
                 print_relic(&mut out, &detail)?;
+            }
+        }
+        Command::Resurgence { json } => {
+            let service = open_with_data(&cfg, &dirs).await?;
+            let current = service.resurgence().await?;
+            let mut out = io::stdout().lock();
+            match (json, current) {
+                (true, r) => {
+                    serde_json::to_writer_pretty(&mut out, &r)?;
+                    writeln!(out)?;
+                }
+                (false, None) => writeln!(out, "no Prime Resurgence rotation is active")?,
+                (false, Some(r)) => {
+                    let local = |t: chrono::DateTime<chrono::Utc>| {
+                        t.with_timezone(&chrono::Local)
+                            .format("%a %b %-d %Y, %H:%M")
+                            .to_string()
+                    };
+                    writeln!(
+                        out,
+                        "Prime Resurgence until {} at {}",
+                        local(r.expiry),
+                        r.location
+                    )?;
+                    writeln!(out, "warframes: {}", r.warframes.join(", "))?;
+                    writeln!(out, "relics:    {}", r.relics.join(", "))?;
+                }
             }
         }
         Command::Prefs { action } => {

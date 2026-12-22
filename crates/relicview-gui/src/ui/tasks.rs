@@ -8,8 +8,8 @@ use std::sync::mpsc::Sender;
 
 use eframe::egui;
 use relicview_core::{
-    DataInfo, Preferences, RefreshOutcome, RelicDetail, RelicService, RelicSummary, SearchResult,
-    WarframePlan, WarframeSummary,
+    DataInfo, Preferences, RefreshOutcome, RelicDetail, RelicService, RelicSummary, Resurgence,
+    SearchResult, WarframePlan, WarframeSummary,
 };
 use tokio::runtime::Handle;
 
@@ -31,6 +31,7 @@ pub enum Event {
     PreferencesSaved(anyhow::Result<()>),
     MissionTypes(anyhow::Result<Vec<String>>),
     Search(anyhow::Result<SearchResult>),
+    Resurgence(anyhow::Result<Option<Resurgence>>),
 }
 
 #[derive(Clone)]
@@ -89,6 +90,10 @@ impl Tasks {
 
     pub fn save_preferences(&self, prefs: Preferences) {
         self.run(|s| async move { Event::PreferencesSaved(s.set_preferences(&prefs).await) });
+    }
+
+    pub fn load_resurgence(&self) {
+        self.run(|s| async move { Event::Resurgence(s.resurgence().await) });
     }
 
     pub fn load_mission_types(&self) {

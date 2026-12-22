@@ -12,6 +12,7 @@ use crate::models::DropEntry;
 pub struct WarframeStatClient {
     http: Client,
     base_url: String,
+    resurgence_path: String,
 }
 
 impl WarframeStatClient {
@@ -27,7 +28,22 @@ impl WarframeStatClient {
         Ok(Self {
             http,
             base_url: cfg.base_url.trim_end_matches('/').to_owned(),
+            resurgence_path: cfg.resurgence_path.clone(),
         })
+    }
+
+    /// Varzia's Prime Resurgence stock and schedule, as raw JSON (parsed by
+    /// [`crate::resurgence::parse`]; kept raw so it can be cached as-is).
+    pub async fn vault_trader(&self) -> Result<String> {
+        let url = format!("{}{}", self.base_url, self.resurgence_path);
+        Ok(self
+            .http
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?)
     }
 
     /// Search drop tables by relic, item or mission name, e.g. "Axi A6".
@@ -76,6 +92,7 @@ mod tests {
             timeout_secs: 15,
             drops_base_url: String::new(),
             download_timeout_secs: 0,
+            resurgence_path: String::new(),
         };
         let drops = WarframeStatClient::new(&cfg)?
             .search_drops("Axi A6")

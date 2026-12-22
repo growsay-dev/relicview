@@ -22,11 +22,17 @@ quick lookups and scripting.
   refinement (Intact, Exceptional, Flawless, Radiant), whether it's vaulted, the ideal
   and preferred mission, and every mission that drops it. Relics and warframe parts link
   to each other's pages.
+- **Prime Resurgence.** Primes and relics in Varzia's current Prime Resurgence rotation
+  are shown in gold, listed even with **Hide vaulted** on, and the status bar says what's
+  in it and until when. A featured Prime's page links her Resurgence relics, and other
+  vaulted Primes show when they were last in Resurgence. Resurgence relic contents aren't
+  in the public drop tables, so RelicView can't list them.
 - **Mission preferences.** Tick the mission types you enjoy (Survival, Capture, Defense…)
   and RelicView remembers them.
 - **Search.** Look up any relic, item or mission across all drop tables.
 - **Works offline.** Drop tables are kept locally and refreshed automatically when
-  Digital Extremes publishes new ones.
+  Digital Extremes publishes new ones. The last Prime Resurgence rotation is cached too,
+  and checked again when it ends.
 
 ### How "best" is decided
 
@@ -44,9 +50,10 @@ RelicView **does not interact with Warframe in any way**:
 
 - It never reads, writes or scans game files, logs, memory or network traffic.
 - It doesn't need the game installed, and it doesn't use a Warframe account or login.
-- It only downloads Digital Extremes' public drop tables, through the community-run
-  [warframestat.us](https://warframestat.us) API (`drops.warframestat.us` and
-  `api.warframestat.us`). It makes no other network connections.
+- It only downloads Digital Extremes' public drop tables and the public Prime Resurgence
+  stock, through the community-run [warframestat.us](https://warframestat.us) API
+  (`drops.warframestat.us` and `api.warframestat.us`). It makes no other network
+  connections.
 
 ## Getting started
 
@@ -76,6 +83,7 @@ relicview-cli warframe volt --json
 relicview-cli warframes --farmable       # list Prime warframes (omit --farmable to include vaulted)
 relicview-cli relic "Axi A6"             # relic contents and where to farm it
 relicview-cli relics --farmable          # list relics (omit --farmable to include vaulted)
+relicview-cli resurgence                 # current Prime Resurgence rotation (--json too)
 relicview-cli prefs set survival capture # preferred mission types (prefs show / clear)
 relicview-cli search "Axi A6"            # search all drop tables
 relicview-cli refresh                    # check for new drop tables
@@ -96,8 +104,8 @@ Settings are layered; later layers override earlier ones:
 4. Command-line flags: `--config FILE`, `--set section.key=value`, and for the app
    `--width`, `--height`, `--x`, `--y`, `--maximized`, `--warframe NAME`, `--relic NAME`
 
-Your preferences (mission types, sidebar state) and the downloaded drop tables are stored in a local SQLite
-database:
+Your preferences (mission types, sidebar state), the downloaded drop tables and the
+cached Prime Resurgence rotation are stored in a local SQLite database:
 
 - Linux: `~/.local/share/relicview/relicview.db`
 - Windows: `%APPDATA%\relicview\data\relicview.db`

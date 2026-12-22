@@ -28,6 +28,7 @@ pub struct ApiConfig {
     pub timeout_secs: u64,
     pub drops_base_url: String,
     pub download_timeout_secs: u64,
+    pub resurgence_path: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

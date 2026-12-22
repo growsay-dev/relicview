@@ -13,6 +13,7 @@ license = "MIT OR Apache-2.0"
 relicview-core = { path = "crates/relicview-core" }
 
 anyhow = "1.0.105"
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std", "serde"] }
 clap = { version = "4.6.10", features = ["derive"] }
 directories = "6.0.0"
 eframe = "0.38.1"

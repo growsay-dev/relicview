@@ -8,6 +8,7 @@ pub mod db;
 pub mod logging;
 pub mod models;
 pub mod plan;
+pub mod resurgence;
 pub mod service;
 
 #[cfg(feature = "clap")]
@@ -18,4 +19,5 @@ pub use models::{
     DataInfo, DropEntry, FarmOption, MissionOption, PartPlan, Preferences, REFINEMENTS,
     RelicDetail, RelicItem, RelicOption, RelicSummary, WarframePlan, WarframeSummary,
 };
+pub use resurgence::Resurgence;
 pub use service::{RefreshOutcome, RelicService, SearchResult, Source};

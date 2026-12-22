@@ -178,6 +178,24 @@ impl Database {
         Ok(())
     }
 
+    /// Generic cached values (e.g. the last Prime Resurgence response).
+    pub async fn meta(&self, key: &str) -> Result<Option<String>> {
+        let row: Option<(String,)> = sqlx::query_as("SELECT value FROM meta WHERE key = ?")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|(v,)| v))
+    }
+
+    pub async fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        sqlx::query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
+            .bind(key)
+            .bind(value)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// Version of the imported dump, if any has been imported.
     pub async fn data_info(&self) -> Result<Option<DataInfo>> {
         let row: Option<(String,)> =

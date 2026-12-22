@@ -9,8 +9,10 @@ use crate::models::{
     DataInfo, DropEntry, Preferences, RelicDetail, RelicSummary, WarframePlan, WarframeSummary,
 };
 use crate::plan;
+use crate::resurgence::Resurgence;
 
 const PREFERENCES_KEY: &str = "preferences";
+const RESURGENCE_KEY: &str = "resurgence_raw";
 
 /// Cheap to clone: every field is a handle to a shared pool.
 #[derive(Clone)]
@@ -193,6 +195,28 @@ impl RelicService {
             .to_owned();
         let sources = self.db.relic_sources(&[relic.to_owned()]).await?;
         Ok(plan::relic_detail(relic, &tier, &rows, &sources, &prefs))
+    }
+
+    /// The current Prime Resurgence rotation. Fetches the live state and caches it; if the
+    /// API is unreachable, falls back to the cached copy. `None` if nothing is active.
+    pub async fn resurgence(&self) -> Result<Option<Resurgence>> {
+        let known = self.warframes().await?;
+        let raw = match self.api.vault_trader().await {
+            Ok(raw) => {
+                // Only cache responses that parse.
+                if crate::resurgence::parse(&raw, &known).is_ok() {
+                    self.db.set_meta(RESURGENCE_KEY, &raw).await?;
+                }
+                Some(raw)
+            }
+            Err(e) => {
+                tracing::warn!("Prime Resurgence request failed, using cache: {e:#}");
+                self.db.meta(RESURGENCE_KEY).await?
+            }
+        };
+        let Some(raw) = raw else { return Ok(None) };
+        let r = crate::resurgence::parse(&raw, &known)?;
+        Ok(r.is_active(chrono::Utc::now()).then_some(r))
     }
 
     /// Mission types that drop relics, for the preferences screen.

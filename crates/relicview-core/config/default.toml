@@ -15,6 +15,9 @@ timeout_secs = 15
 # Full drop-table dump (mirrors warframe.com/droptables). info.json is checked on
 # startup and all.json (~7 MB) is downloaded only when its hash changes.
 drops_base_url = "https://drops.warframestat.us"
+# Varzia's current Prime Resurgence stock (live game state), under base_url.
+# Checked on startup and again when the current rotation ends.
+resurgence_path = "/pc/vaultTrader"
 download_timeout_secs = 120
 
 [db]

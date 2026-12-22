@@ -1,11 +1,14 @@
 //! Warframe page: pick a Prime warframe, see the relics for each part and where to farm them.
 
 use eframe::egui::{self, RichText};
-use relicview_core::{FarmOption, PartPlan, RelicOption, WarframePlan, WarframeSummary};
+use relicview_core::{
+    FarmOption, PartPlan, RelicOption, Resurgence, WarframePlan, WarframeSummary,
+};
 
 use super::format;
 use super::nav::Nav;
 use super::tasks::Tasks;
+use super::theme;
 
 #[derive(Default)]
 pub struct WarframesPage {
@@ -20,6 +23,8 @@ pub struct WarframesPage {
     error: Option<String>,
     /// Name from `--warframe` or another page, selected once the list has loaded.
     pending: Option<String>,
+    /// Current Prime Resurgence: its warframes are shown in gold.
+    pub resurgence: Option<Resurgence>,
 }
 
 impl WarframesPage {
@@ -115,18 +120,31 @@ impl WarframesPage {
             if self.list.is_empty() {
                 ui.weak("No warframes yet. Drop data is downloading…");
             }
+            let gold = theme::gold(ui.visuals());
+            let resurgence = self.resurgence.as_ref();
+            let in_resurgence =
+                |w: &WarframeSummary| resurgence.is_some_and(|r| r.has_warframe(&w.name));
+            // Resurgence Primes count as available, so Hide vaulted keeps them.
             let visible = self.list.iter().filter(|w| {
-                !(self.hide_vaulted && w.vaulted()) && w.name.to_lowercase().contains(&filter)
+                !(self.hide_vaulted && w.vaulted() && !in_resurgence(w))
+                    && w.name.to_lowercase().contains(&filter)
             });
             for w in visible {
                 let selected = self.selected.as_ref() == Some(&w.name);
-                let text = if w.vaulted() {
+                let text = if in_resurgence(w) {
+                    RichText::new(&w.name).color(gold)
+                } else if w.vaulted() {
                     RichText::new(&w.name).weak()
                 } else {
                     RichText::new(&w.name)
                 };
                 let mut resp = ui.selectable_label(selected, text);
-                if w.vaulted() {
+                if let Some(r) = resurgence.filter(|_| in_resurgence(w)) {
+                    resp = resp.on_hover_text(format!(
+                        "In Prime Resurgence until {}",
+                        format::local_time(r.expiry)
+                    ));
+                } else if w.vaulted() {
                     resp = resp.on_hover_text(format!(
                         "Vaulted: {} of {} parts farmable",
                         w.farmable_parts, w.total_parts
@@ -156,7 +174,10 @@ impl WarframesPage {
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
-        let plan = self.plan.as_ref().filter(|p| &p.warframe == name)?;
+        let mut nav = self.resurgence_banner(ui, name);
+        let Some(plan) = self.plan.as_ref().filter(|p| &p.warframe == name) else {
+            return nav;
+        };
         if plan.preferred_types.is_empty() {
             ui.weak("No preferred mission types set: choose some in Settings to get a preferred mission.");
         } else {
@@ -166,7 +187,6 @@ impl WarframesPage {
             ));
         }
         ui.add_space(6.0);
-        let mut nav = None;
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
@@ -175,6 +195,56 @@ impl WarframesPage {
                     ui.add_space(8.0);
                 }
             });
+        nav
+    }
+}
+
+impl WarframesPage {
+    /// Gold banner if `name` is in the current Prime Resurgence; for other vaulted Primes,
+    /// when they were last in it.
+    fn resurgence_banner(&self, ui: &mut egui::Ui, name: &str) -> Option<Nav> {
+        let gold = theme::gold(ui.visuals());
+        let r = self.resurgence.as_ref()?;
+        if !r.has_warframe(name) {
+            let vaulted = self.list.iter().any(|w| w.name == name && w.vaulted());
+            if vaulted {
+                match r.last_seen.get(name) {
+                    Some(t) => ui.weak(format!(
+                        "Last in Prime Resurgence: ended {}",
+                        format::local_date(*t)
+                    )),
+                    None => ui.weak("Not in Prime Resurgence since its history began (2022)."),
+                };
+            }
+            return None;
+        }
+        let mut nav = None;
+        egui::Frame::group(ui.style())
+            .stroke(egui::Stroke::new(1.5, gold))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(format!(
+                        "In Prime Resurgence until {}",
+                        format::local_time(r.expiry)
+                    ))
+                    .color(gold)
+                    .strong(),
+                );
+                ui.label(format!(
+                    "Buy it from Varzia at {} with Regal Aya, or open her Resurgence relics \
+                     (bought with Aya):",
+                    r.location
+                ));
+                ui.horizontal_wrapped(|ui| {
+                    for relic in &r.relics {
+                        if ui.link(RichText::new(relic).color(gold)).clicked() {
+                            nav = Some(Nav::Relic(relic.clone()));
+                        }
+                    }
+                });
+            });
+        ui.add_space(4.0);
         nav
     }
 }
