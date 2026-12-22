@@ -9,8 +9,9 @@ quick lookups and scripting.
 
 ## What it does
 
-- **Warframe pages.** For each part (Blueprint, Neuroptics, Chassis, Systems) of a Prime
-  warframe, see:
+- **Arsenal → Warframes.** The Arsenal tab groups your gear into sub-tabs; the first,
+  **Warframes**, covers Prime warframes. For each part (Blueprint, Neuroptics, Chassis,
+  Systems) of a Prime warframe, see:
   - every relic containing it, with the part's rarity and drop chance at Intact and Radiant
   - which relics are vaulted, meaning no current mission drops them
   - the **ideal** mission: the best place to farm, of any mission type
@@ -67,17 +68,28 @@ RelicView **does not interact with Warframe in any way**:
 
 ## Getting started
 
-There are no prebuilt releases yet; build it from source (see [Building](#building)).
+Download the latest release from the
+[Releases page](https://github.com/growsay-dev/relicview/releases/latest):
 
-```
-cargo gui                       # open the app
-cargo gui -- --warframe volt    # open straight on a warframe
-```
+- **Windows:** run `RelicView-<version>-setup.exe`. It installs for your user only (no admin
+  rights needed), adds a Start menu shortcut, and can add `relicview-cli` to your PATH.
+  Prefer no installer? Unzip `RelicView-<version>-windows-x86_64.zip` and run
+  `relicview.exe`.
+- **Linux** (x86_64, glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later):
+  extract `RelicView-<version>-linux-x86_64.tar.gz` and run `./install.sh`, which installs
+  to `~/.local` without root (`./install.sh --uninstall` removes it). Or just run
+  `./relicview` from the extracted folder.
+
+The release notes explain the Windows SmartScreen warning and how to check your download
+against `SHA256SUMS`.
+
+Start RelicView from your app menu, or from a terminal to open it straight on a warframe:
+`relicview --warframe volt`.
 
 On first launch RelicView downloads the drop tables (a few seconds). Then:
 
 1. Open **Settings** and tick the mission types you like to run.
-2. Open **Warframes** and pick a Prime, or **Relics** and pick a relic.
+2. Open **Arsenal** and pick a Prime, or **Relics** and pick a relic.
 
 The sidebar collapses to icons with the ☰ button at its top; the icons still switch
 pages, and the choice is remembered.
@@ -99,8 +111,6 @@ relicview-cli search "Axi A6"            # search all drop tables
 relicview-cli refresh                    # check for new drop tables
 relicview-cli paths                      # where settings and data are stored
 ```
-
-During development, `cargo cli -- <command>` runs the same tool.
 
 ## Configuration
 
@@ -126,92 +136,6 @@ The app window always has the app ID / window class `relicview` and the title `R
 window managers and window-position scripts can recognise it. The app doesn't save its own
 window position, so it won't conflict with tools that do. `--x`/`--y` work on Windows and
 X11; on Wayland the compositor decides where windows go.
-
-## Building
-
-Requires the Rust toolchain ([rustup](https://rustup.rs)). Run commands from the
-repository root.
-
-```
-cargo gui                                   # build and run the app (debug)
-cargo cli -- warframe volt                  # build and run the CLI (debug)
-cargo build --release                       # target/release/relicview and relicview-cli
-cargo test --workspace --all-features       # tests (offline)
-cargo test --workspace -- --ignored         # tests that use the live API
-cargo clippy --workspace --all-targets --all-features
-```
-
-### Project layout
-
-A Cargo workspace with one shared library and two small programs:
-
-```
-crates/relicview-core/   library: config, API clients, SQLite storage, farming logic
-crates/relicview-gui/    the desktop app (egui), binary `relicview`
-crates/relicview-cli/    the command-line tool, binary `relicview-cli` (no GUI dependencies)
-packaging/               Windows installer script, Linux .desktop file and installer
-scripts/                 packaging scripts
-assets/                  icon (SVG source plus generated PNG and ICO)
-```
-
-New features usually go in `relicview-core` first; the app and the CLI then call them.
-
-### Packaging
-
-| Script | Output in `dist/` |
-|---|---|
-| `scripts/package-linux.sh` | `RelicView-<version>-linux-x86_64.tar.gz`, containing an `install.sh` that installs to `~/.local` (no root; `--uninstall` removes it) |
-| `scripts/package-windows.sh` | `RelicView-<version>-setup.exe` (installer) and `RelicView-<version>-windows-x86_64.zip` (portable) |
-
-The Windows packages are cross-compiled from Linux. They need
-`rustup target add x86_64-pc-windows-gnu`, the MinGW-w64 GCC toolchain and NSIS (`makensis`).
-The installer installs for the current user without an admin prompt. It adds a Start menu
-shortcut, an optional desktop shortcut, and can add `relicview-cli` to PATH. Uninstalling
-keeps your preferences and data. `/S` installs silently.
-
-Windows builds can be tested on Linux with Wine:
-`wine target/x86_64-pc-windows-gnu/release/relicview-cli.exe warframe volt`.
-
-### Releasing
-
-Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)),
-free for public repositories:
-
-1. Set the version in `Cargo.toml` (`[workspace.package]`) and commit.
-2. `git tag v<version> && git push origin v<version>`
-3. The workflow runs the tests, builds the Linux tarball (in an Ubuntu 22.04 container, so
-   it runs on glibc 2.35 and newer) and the Windows installer and zip, writes
-   `SHA256SUMS`, and creates a **draft** release with the notes from
-   [`packaging/release-notes.md`](packaging/release-notes.md).
-4. Review the draft on GitHub, fill in "What's new", and publish it.
-
-Running the workflow by hand (Actions → Release → Run workflow) builds the files without
-creating a release; they appear under the run's Artifacts.
-
-### Debug screenshots
-
-Debug builds can capture their own window, and only that window, for checking layout:
-
-```
-RELICVIEW_SCREENSHOT=/tmp/shot.ppm cargo gui -- --warframe volt
-```
-
-The app captures the window once loading finishes, then quits.
-`RELICVIEW_SCREENSHOT_PAGE=relics` (or `search`, `wiki`, `settings`) captures a different
-page instead. `RELICVIEW_SCREENSHOT_SCROLL=x,y,lines` puts the pointer at (x, y) and
-scrolls the mouse wheel there first, for checking scrolled layouts (negative `lines`
-scrolls up). With `lines` set to 0 it just hovers, long enough for tooltips to appear.
-
-### Changing the icon
-
-`assets/icon.svg` is the source. After editing it, regenerate the PNG and ICO (needs
-`rsvg-convert` and Python with Pillow):
-
-```
-for s in 16 24 32 48 64 128 256; do rsvg-convert -w $s -h $s assets/icon.svg -o /tmp/icon-$s.png; done
-cp /tmp/icon-256.png assets/icon-256.png
-python3 -c 'from PIL import Image; s=[16,24,32,48,64,128,256]; i=[Image.open(f"/tmp/icon-{n}.png") for n in s]; i[-1].save("assets/icon.ico", sizes=[(n,n) for n in s], append_images=i[:-1])'
-```
 
 ## License
 

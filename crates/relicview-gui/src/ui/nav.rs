@@ -6,7 +6,8 @@ use super::icons::{self, Icon};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
-    Warframes,
+    /// Gear: warframes now, more sub-tabs later.
+    Arsenal,
     Relics,
     Search,
     Wiki,
@@ -15,7 +16,7 @@ pub enum Page {
 
 impl Page {
     pub const ALL: [Page; 5] = [
-        Page::Warframes,
+        Page::Arsenal,
         Page::Relics,
         Page::Search,
         Page::Wiki,
@@ -24,7 +25,7 @@ impl Page {
 
     pub fn label(self) -> &'static str {
         match self {
-            Page::Warframes => "Warframes",
+            Page::Arsenal => "Arsenal",
             Page::Relics => "Relics",
             Page::Search => "Search",
             Page::Wiki => "Wiki",
@@ -34,7 +35,7 @@ impl Page {
 
     pub fn icon(self) -> Icon {
         match self {
-            Page::Warframes => Icon::Warframe,
+            Page::Arsenal => Icon::Warframe,
             Page::Relics => Icon::Relic,
             Page::Search => Icon::Search,
             Page::Wiki => Icon::Wiki,

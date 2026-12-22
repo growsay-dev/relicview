@@ -1,14 +1,15 @@
-//! Warframe page: pick a Prime warframe, see the relics for each part and where to farm them.
+//! Arsenal → Warframes: pick a Prime warframe, see the relics for each part and where
+//! to farm them.
 
 use eframe::egui::{self, RichText};
 use relicview_core::{
     FarmOption, PartPlan, RelicOption, Resurgence, WarframePlan, WarframeSummary,
 };
 
-use super::format;
-use super::nav::Nav;
-use super::tasks::Tasks;
-use super::theme;
+use crate::ui::format;
+use crate::ui::nav::Nav;
+use crate::ui::tasks::Tasks;
+use crate::ui::theme;
 
 #[derive(Default)]
 pub struct WarframesPage {

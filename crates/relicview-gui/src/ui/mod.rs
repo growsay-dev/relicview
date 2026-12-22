@@ -3,6 +3,7 @@
 //! egui is immediate-mode: `ui` redraws everything every frame from `self`, so there are
 //! no widget objects or listeners. Slow work runs in the background via [`tasks::Tasks`].
 
+mod arsenal;
 mod format;
 mod icons;
 mod nav;
@@ -12,7 +13,6 @@ mod search;
 mod settings;
 mod tasks;
 mod theme;
-mod warframes;
 mod wiki;
 
 use std::sync::mpsc::{Receiver, channel};
@@ -54,7 +54,7 @@ pub struct RelicViewApp {
     mission_types: Vec<String>,
     /// Latest problem worth showing in the status bar.
     error: Option<String>,
-    warframes: warframes::WarframesPage,
+    arsenal: arsenal::ArsenalPage,
     relics: relics::RelicsPage,
     search: search::SearchPage,
     screenshot: Option<screenshot::ScreenshotJob>,
@@ -85,9 +85,9 @@ impl RelicViewApp {
             Some("search") => Page::Search,
             Some("wiki") => Page::Wiki,
             Some("relics") => Page::Relics,
-            Some(_) => Page::Warframes,
+            Some(_) => Page::Arsenal,
             None if launch.relic.is_some() && launch.warframe.is_none() => Page::Relics,
-            None => Page::Warframes,
+            None => Page::Arsenal,
         };
         Self {
             tasks,
@@ -104,7 +104,7 @@ impl RelicViewApp {
             reload_after_save: false,
             mission_types: Vec::new(),
             error: None,
-            warframes: warframes::WarframesPage::with_pending(launch.warframe),
+            arsenal: arsenal::ArsenalPage::new(launch.warframe),
             relics: relics::RelicsPage::with_pending(launch.relic),
             search: Default::default(),
             resurgence: None,
@@ -130,17 +130,19 @@ impl RelicViewApp {
                             self.tasks.load_warframes();
                             self.tasks.load_relics();
                             self.tasks.load_mission_types();
-                            self.warframes.reload(&self.tasks);
+                            self.arsenal.warframes.reload(&self.tasks);
                             self.relics.reload(&self.tasks);
                         }
                     }
                 }
                 Event::Warframes(r) => {
                     if let Some(list) = self.ok(r) {
-                        self.warframes.on_list(list, &self.tasks);
+                        self.arsenal.warframes.on_list(list, &self.tasks);
                     }
                 }
-                Event::Plan { warframe, result } => self.warframes.on_plan(warframe, result),
+                Event::Plan { warframe, result } => {
+                    self.arsenal.warframes.on_plan(warframe, result)
+                }
                 Event::Relics(r) => {
                     if let Some(list) = self.ok(r) {
                         self.relics.on_list(list, &self.tasks);
@@ -149,7 +151,7 @@ impl RelicViewApp {
                 Event::Relic { relic, result } => self.relics.on_detail(relic, result),
                 Event::Preferences(r) => {
                     if let Some(p) = self.ok(r) {
-                        self.warframes.hide_vaulted = p.hide_vaulted_warframes;
+                        self.arsenal.warframes.hide_vaulted = p.hide_vaulted_warframes;
                         self.relics.hide_vaulted = p.hide_vaulted_relics;
                         self.saved_mission_types = p.mission_types.clone();
                         self.prefs = p;
@@ -159,7 +161,7 @@ impl RelicViewApp {
                 }
                 Event::PreferencesSaved(r) => {
                     if self.ok(r).is_some() && std::mem::take(&mut self.reload_after_save) {
-                        self.warframes.reload(&self.tasks);
+                        self.arsenal.warframes.reload(&self.tasks);
                         self.relics.reload(&self.tasks);
                     }
                 }
@@ -192,7 +194,7 @@ impl RelicViewApp {
 
     fn set_resurgence(&mut self, r: Option<Resurgence>) {
         self.resurgence = r.clone();
-        self.warframes.resurgence = r.clone();
+        self.arsenal.warframes.resurgence = r.clone();
         self.relics.set_resurgence(r);
     }
 
@@ -221,8 +223,9 @@ impl RelicViewApp {
     fn navigate(&mut self, nav: Nav) {
         match nav {
             Nav::Warframe(w) => {
-                self.page = Page::Warframes;
-                self.warframes.select(&w, &self.tasks);
+                self.page = Page::Arsenal;
+                self.arsenal.current_tab = arsenal::ArsenalTab::Warframes;
+                self.arsenal.warframes.select(&w, &self.tasks);
             }
             Nav::Relic(r) => {
                 self.page = Page::Relics;
@@ -235,7 +238,7 @@ impl RelicViewApp {
     fn screenshot_ready(&self) -> bool {
         self.prefs_loaded
             && !self.data.refreshing
-            && self.warframes.is_settled()
+            && self.arsenal.warframes.is_settled()
             && self.relics.is_settled()
             && self.relics.resurgence_checked()
     }
@@ -253,7 +256,10 @@ impl RelicViewApp {
 
     /// The pages own their "Hide vaulted" checkboxes; save them when they change.
     fn sync_page_preferences(&mut self) {
-        let (w, r) = (self.warframes.hide_vaulted, self.relics.hide_vaulted);
+        let (w, r) = (
+            self.arsenal.warframes.hide_vaulted,
+            self.relics.hide_vaulted,
+        );
         if (w, r)
             != (
                 self.prefs.hide_vaulted_warframes,
@@ -346,8 +352,12 @@ impl eframe::App for RelicViewApp {
 
         let mut nav = None;
         match self.page {
-            Page::Warframes => nav = self.warframes.show(ui, &self.tasks),
-            Page::Relics => nav = self.relics.show(ui, &self.tasks, &self.warframes.names),
+            Page::Arsenal => nav = self.arsenal.show(ui, &self.tasks),
+            Page::Relics => {
+                nav = self
+                    .relics
+                    .show(ui, &self.tasks, &self.arsenal.warframes.names)
+            }
             Page::Search => {
                 egui::CentralPanel::default().show(ui, |ui| self.search.show(ui, &self.tasks));
             }
