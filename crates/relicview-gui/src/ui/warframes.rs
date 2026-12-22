@@ -16,7 +16,7 @@ pub struct WarframesPage {
     /// Just the names, for linking from other pages.
     pub names: Vec<String>,
     filter: String,
-    hide_vaulted: bool,
+    pub hide_vaulted: bool,
     pub selected: Option<String>,
     plan: Option<WarframePlan>,
     loading: bool,

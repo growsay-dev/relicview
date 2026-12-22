@@ -46,6 +46,10 @@ pub struct RelicViewApp {
     prefs: Preferences,
     /// Preferences have been read from the database (don't save defaults over them).
     prefs_loaded: bool,
+    /// Mission types as last saved: plans are only recomputed when these change.
+    saved_mission_types: std::collections::BTreeSet<String>,
+    /// Recompute plans once the save in flight finishes.
+    reload_after_save: bool,
     mission_types: Vec<String>,
     /// Latest problem worth showing in the status bar.
     error: Option<String>,
@@ -92,6 +96,8 @@ impl RelicViewApp {
             },
             prefs: Preferences::default(),
             prefs_loaded: false,
+            saved_mission_types: Default::default(),
+            reload_after_save: false,
             mission_types: Vec::new(),
             error: None,
             warframes: warframes::WarframesPage::with_pending(launch.warframe),
@@ -137,12 +143,15 @@ impl RelicViewApp {
                 Event::Relic { relic, result } => self.relics.on_detail(relic, result),
                 Event::Preferences(r) => {
                     if let Some(p) = self.ok(r) {
+                        self.warframes.hide_vaulted = p.hide_vaulted_warframes;
+                        self.relics.hide_vaulted = p.hide_vaulted_relics;
+                        self.saved_mission_types = p.mission_types.clone();
                         self.prefs = p;
                         self.prefs_loaded = true;
                     }
                 }
                 Event::PreferencesSaved(r) => {
-                    if self.ok(r).is_some() {
+                    if self.ok(r).is_some() && std::mem::take(&mut self.reload_after_save) {
                         self.warframes.reload(&self.tasks);
                         self.relics.reload(&self.tasks);
                     }
@@ -214,10 +223,29 @@ impl RelicViewApp {
         }
     }
 
-    fn save_preferences(&self) {
+    fn save_preferences(&mut self) {
         // Until the saved preferences arrive, `self.prefs` holds defaults: don't overwrite.
         if self.prefs_loaded {
+            if self.prefs.mission_types != self.saved_mission_types {
+                self.saved_mission_types = self.prefs.mission_types.clone();
+                self.reload_after_save = true;
+            }
             self.tasks.save_preferences(self.prefs.clone());
+        }
+    }
+
+    /// The pages own their "Hide vaulted" checkboxes; save them when they change.
+    fn sync_page_preferences(&mut self) {
+        let (w, r) = (self.warframes.hide_vaulted, self.relics.hide_vaulted);
+        if (w, r)
+            != (
+                self.prefs.hide_vaulted_warframes,
+                self.prefs.hide_vaulted_relics,
+            )
+        {
+            self.prefs.hide_vaulted_warframes = w;
+            self.prefs.hide_vaulted_relics = r;
+            self.save_preferences();
         }
     }
 
@@ -284,8 +312,10 @@ impl eframe::App for RelicViewApp {
         self.handle_events();
         self.check_resurgence_expiry(ui.ctx());
         if let Some(job) = &mut self.screenshot {
-            let ready =
-                !self.data.refreshing && self.warframes.is_settled() && self.relics.is_settled();
+            let ready = !self.data.refreshing
+                && self.warframes.is_settled()
+                && self.relics.is_settled()
+                && self.relics.resurgence_checked();
             job.tick(ui.ctx(), ready);
         }
 
@@ -315,6 +345,7 @@ impl eframe::App for RelicViewApp {
                 }
             }
         }
+        self.sync_page_preferences();
         if let Some(nav) = nav {
             self.navigate(nav);
         }

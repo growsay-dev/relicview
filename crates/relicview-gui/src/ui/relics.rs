@@ -13,7 +13,7 @@ use super::theme;
 pub struct RelicsPage {
     pub list: Vec<RelicSummary>,
     filter: String,
-    hide_vaulted: bool,
+    pub hide_vaulted: bool,
     pub selected: Option<String>,
     detail: Option<RelicDetail>,
     loading: bool,
@@ -74,6 +74,10 @@ impl RelicsPage {
         if let Some(name) = self.pending.take() {
             self.select(&name, tasks);
         }
+    }
+
+    pub fn resurgence_checked(&self) -> bool {
+        self.resurgence_checked
     }
 
     fn is_resurgence_relic(&self, name: &str) -> bool {

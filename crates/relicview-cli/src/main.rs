@@ -7,8 +7,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use relicview_core::args::ConfigArgs;
 use relicview_core::{
-    AppDirs, DropEntry, FarmOption, MissionOption, Preferences, RefreshOutcome, RelicDetail,
-    RelicService, Source, WarframePlan, logging,
+    AppDirs, DropEntry, FarmOption, MissionOption, RefreshOutcome, RelicDetail, RelicService,
+    Source, WarframePlan, logging,
 };
 
 #[derive(Debug, Parser)]
@@ -243,7 +243,9 @@ async fn run() -> Result<()> {
                 }
                 PrefsAction::Set { mission_types } => {
                     let known = service.mission_types().await?;
-                    let mut prefs = Preferences::default();
+                    // Only mission types change; the app's other settings are kept.
+                    let mut prefs = service.preferences().await?;
+                    prefs.mission_types.clear();
                     for t in mission_types {
                         // Accept any capitalization, store the data's spelling.
                         let Some(k) = known.iter().find(|k| k.eq_ignore_ascii_case(&t)) else {
@@ -258,7 +260,9 @@ async fn run() -> Result<()> {
                     );
                 }
                 PrefsAction::Clear => {
-                    service.set_preferences(&Preferences::default()).await?;
+                    let mut prefs = service.preferences().await?;
+                    prefs.mission_types.clear();
+                    service.set_preferences(&prefs).await?;
                     println!("preferred mission types cleared");
                 }
             }

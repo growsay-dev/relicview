@@ -104,7 +104,7 @@ Settings are layered; later layers override earlier ones:
 4. Command-line flags: `--config FILE`, `--set section.key=value`, and for the app
    `--width`, `--height`, `--x`, `--y`, `--maximized`, `--warframe NAME`, `--relic NAME`
 
-Your preferences (mission types, sidebar state), the downloaded drop tables and the
+Your preferences (mission types, sidebar state, Hide vaulted), the downloaded drop tables and the
 cached Prime Resurgence rotation are stored in a local SQLite database:
 
 - Linux: `~/.local/share/relicview/relicview.db`

@@ -113,6 +113,12 @@ pub struct Preferences {
     /// Show only icons in the app's navigation sidebar.
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    /// "Hide vaulted" ticked on the Warframes page.
+    #[serde(default)]
+    pub hide_vaulted_warframes: bool,
+    /// "Hide vaulted" ticked on the Relics page.
+    #[serde(default)]
+    pub hide_vaulted_relics: bool,
 }
 
 // ---- Warframe farming plan -------------------------------------------------------------
@@ -232,6 +238,13 @@ pub struct WarframePlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preferences_saved_by_older_versions_still_load() {
+        let p: Preferences = serde_json::from_str(r#"{"mission_types":["Survival"]}"#).unwrap();
+        assert!(p.mission_types.contains("Survival"));
+        assert!(!p.sidebar_collapsed && !p.hide_vaulted_warframes && !p.hide_vaulted_relics);
+    }
 
     #[test]
     fn dates() {
