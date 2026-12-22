@@ -1,8 +1,13 @@
 //! Prime Resurgence: Varzia's rotating stock of vaulted Primes at Maroo's Bazaar.
 //!
 //! Source: warframestat.us `vaultTrader` (live game state). Warframes are recognised by
-//! their internal path (`/Powersuits/`), Resurgence relics by `VoidProjection` (T1-T4 =
-//! Lith-Axi), and past rotations by the "M P V <names> Prime ... Pack" schedule entries.
+//! their internal path (`/Powersuits/`), and past rotations by the "M P V <names> Prime
+//! ... Pack" schedule entries.
+//!
+//! Varzia's relics are ordinary relics under special internal names, e.g.
+//! `T4VoidProjectionSevagothHydroidVaultABronze` is Axi B10 (Intact). The trader data only
+//! has those internal names, so [`Resurgence::resolve_relics`] looks them up in the
+//! warframestat.us item database to get the real relic names.
 
 use std::collections::BTreeMap;
 
@@ -18,8 +23,12 @@ pub struct Resurgence {
     pub location: String,
     /// Featured Prime warframes, e.g. "Sevagoth Prime".
     pub warframes: Vec<String>,
-    /// Resurgence relics sold for Aya, e.g. "Lith Sevagoth Hydroid Vault A".
+    /// Real names of the relics sold for Aya, e.g. "Axi B10 Relic". Empty until
+    /// [`Resurgence::resolve_relics`] has run.
     pub relics: Vec<String>,
+    /// Internal names of the relics sold, without refinement, e.g.
+    /// "T4VoidProjectionSevagothHydroidVaultA".
+    pub relic_ids: Vec<String>,
     /// For each warframe seen in an earlier rotation: when its latest one ended.
     pub last_seen: BTreeMap<String, DateTime<Utc>>,
 }
@@ -35,6 +44,49 @@ impl Resurgence {
 
     pub fn has_relic(&self, name: &str) -> bool {
         self.relics.iter().any(|r| r == name)
+    }
+
+    /// Search terms for the item database: the internal names without tier and letter,
+    /// e.g. "VoidProjectionSevagothHydroidVault" (one request covers every tier).
+    pub fn item_search_terms(&self) -> Vec<String> {
+        let mut terms: Vec<String> = self
+            .relic_ids
+            .iter()
+            .filter_map(|id| {
+                let rest = id.get(2..)?; // "T4"
+                let rest = rest.strip_suffix(|c: char| c.is_ascii_uppercase())?; // "A"
+                Some(rest.to_owned())
+            })
+            .collect();
+        terms.sort();
+        terms.dedup();
+        terms
+    }
+
+    /// Fill in [`Self::relics`] from item-database search results (a JSON array of items
+    /// with `uniqueName` and `name`, e.g. "Axi B10 Intact"). Relics are kept in the
+    /// trader's order (Lith to Axi).
+    pub fn resolve_relics(&mut self, item_json: &[String]) -> Result<()> {
+        let mut by_id: BTreeMap<String, String> = BTreeMap::new();
+        for json in item_json {
+            let items: Vec<RawItem> = serde_json::from_str(json)?;
+            for i in items {
+                let id = file_name(&i.unique_name);
+                let Some(base) = strip_refinement(id) else {
+                    continue;
+                };
+                let Some(name) = relic_display_name(&i.item) else {
+                    continue;
+                };
+                by_id.entry(base.to_owned()).or_insert(name);
+            }
+        }
+        self.relics = self
+            .relic_ids
+            .iter()
+            .filter_map(|id| by_id.get(id).cloned())
+            .collect();
+        Ok(())
     }
 }
 
@@ -55,6 +107,8 @@ struct RawVault {
 #[serde(rename_all = "camelCase")]
 struct RawItem {
     unique_name: String,
+    /// "item" in the trader data, "name" in the item database.
+    #[serde(alias = "name")]
     item: String,
 }
 
@@ -77,13 +131,14 @@ pub fn parse(json: &str, known_warframes: &[String]) -> Result<Resurgence> {
         .collect();
     warframes.dedup();
 
-    let mut relics: Vec<String> = raw
+    let mut relic_ids: Vec<String> = raw
         .inventory
         .iter()
         .filter(|i| i.unique_name.contains("VoidProjection"))
-        .filter_map(|i| relic_name(&i.item))
+        .filter_map(|i| strip_refinement(file_name(&i.unique_name)))
+        .map(str::to_owned)
         .collect();
-    relics.dedup();
+    relic_ids.dedup();
 
     // Past rotations: packs that expired before this rotation started.
     let mut last_seen: BTreeMap<String, DateTime<Utc>> = BTreeMap::new();
@@ -99,27 +154,34 @@ pub fn parse(json: &str, known_warframes: &[String]) -> Result<Resurgence> {
         expiry: raw.expiry,
         location: raw.location,
         warframes,
-        relics,
+        relics: Vec::new(),
+        relic_ids,
         last_seen,
     })
 }
 
-/// "T1 Void Projection Sevagoth Hydroid Vault A Bronze" -> "Lith Sevagoth Hydroid Vault A"
-fn relic_name(item: &str) -> Option<String> {
-    let (tier, rest) = item.split_once(" Void Projection ")?;
-    let tier = match tier {
-        "T1" => "Lith",
-        "T2" => "Meso",
-        "T3" => "Neo",
-        "T4" => "Axi",
-        _ => return None,
-    };
-    // Bronze/Silver/Gold/Platinum are the refinement levels; the relic is the same.
-    let base = ["Bronze", "Silver", "Gold", "Platinum"]
+/// "/Lotus/Types/Game/Projections/T1VoidProjectionXVaultABronze" -> "T1VoidProjectionXVaultABronze"
+fn file_name(unique_name: &str) -> &str {
+    unique_name.rsplit('/').next().unwrap_or(unique_name)
+}
+
+/// "T1VoidProjectionXVaultABronze" -> "T1VoidProjectionXVaultA". Bronze to Platinum are
+/// the refinement levels (Intact to Radiant); the relic is the same.
+fn strip_refinement(id: &str) -> Option<&str> {
+    if !id.contains("VoidProjection") {
+        return None;
+    }
+    ["Bronze", "Silver", "Gold", "Platinum"]
         .iter()
-        .find_map(|r| rest.strip_suffix(&format!(" {r}")))
-        .unwrap_or(rest);
-    Some(format!("{tier} {base}"))
+        .find_map(|r| id.strip_suffix(r))
+}
+
+/// "Axi B10 Intact" -> "Axi B10 Relic", the spelling the drop tables use.
+fn relic_display_name(item: &str) -> Option<String> {
+    let base = ["Intact", "Exceptional", "Flawless", "Radiant"]
+        .iter()
+        .find_map(|r| item.strip_suffix(&format!(" {r}")))?;
+    Some(format!("{base} Relic"))
 }
 
 /// "M P V Nidus Saryn Prime Dual Pack" -> ["Nidus Prime", "Saryn Prime"]
@@ -159,17 +221,8 @@ mod tests {
     #[test]
     fn parses_live_sample() {
         let json = include_str!("../tests/data/vault_trader.json");
-        let r = parse(json, &known()).unwrap();
+        let mut r = parse(json, &known()).unwrap();
         assert_eq!(r.warframes, ["Sevagoth Prime", "Hydroid Prime"]);
-        assert!(
-            r.relics
-                .contains(&"Lith Sevagoth Hydroid Vault A".to_string())
-        );
-        assert!(
-            r.relics
-                .contains(&"Axi Sevagoth Hydroid Vault B".to_string())
-        );
-        assert_eq!(r.relics.len(), 6);
         assert!(r.location.contains("Maroo"));
         // Nidus + Saryn were the previous rotation.
         assert_eq!(
@@ -182,15 +235,39 @@ mod tests {
         );
         assert!(r.is_active("2026-12-21T00:00:00Z".parse().unwrap()));
         assert!(!r.is_active("2027-01-08T00:00:00Z".parse().unwrap()));
+
+        assert_eq!(r.relic_ids.len(), 6);
+        assert_eq!(
+            r.item_search_terms(),
+            ["VoidProjectionSevagothHydroidVault"]
+        );
+        let items = include_str!("../tests/data/vault_items.json").to_owned();
+        r.resolve_relics(&[items]).unwrap();
+        assert_eq!(
+            r.relics,
+            [
+                "Lith S20 Relic",
+                "Meso E8 Relic",
+                "Neo N25 Relic",
+                "Neo H5 Relic",
+                "Axi B10 Relic",
+                "Axi N14 Relic"
+            ]
+        );
+        assert!(r.has_relic("Axi B10 Relic"));
     }
 
     #[test]
     fn names() {
         assert_eq!(
-            relic_name("T3 Void Projection Sevagoth Hydroid Vault B Bronze").as_deref(),
-            Some("Neo Sevagoth Hydroid Vault B")
+            strip_refinement("T3VoidProjectionSevagothHydroidVaultBBronze"),
+            Some("T3VoidProjectionSevagothHydroidVaultB")
         );
-        assert_eq!(relic_name("Prime Ballistica"), None);
+        assert_eq!(strip_refinement("PrimeBallistica"), None);
+        assert_eq!(
+            relic_display_name("Neo H5 Radiant").as_deref(),
+            Some("Neo H5 Relic")
+        );
         let k = known();
         let got: Vec<_> = pack_warframes("M P V Volt Saryn Prime Dual Pack", &k);
         assert_eq!(got, [&k[2], &k[4]]);

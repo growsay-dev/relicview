@@ -46,6 +46,25 @@ impl WarframeStatClient {
             .await?)
     }
 
+    /// Items whose internal name (`uniqueName`) contains `term`, as raw JSON. Used to find
+    /// which real relics Varzia's Resurgence relics are.
+    pub async fn items_by_unique_name(&self, term: &str) -> Result<String> {
+        // Terms come from internal names (letters and digits), so no URL escaping needed.
+        anyhow::ensure!(
+            !term.is_empty() && term.chars().all(|c| c.is_ascii_alphanumeric()),
+            "unexpected item search term `{term}`"
+        );
+        let url = format!("{}/items/search/{term}?by=uniqueName", self.base_url);
+        Ok(self
+            .http
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?)
+    }
+
     /// Search drop tables by relic, item or mission name, e.g. "Axi A6".
     pub async fn search_drops(&self, query: &str) -> Result<Vec<DropEntry>> {
         let url = format!("{}/drops/search/{}", self.base_url, urlencode(query));

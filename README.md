@@ -23,10 +23,11 @@ quick lookups and scripting.
   and preferred mission, and every mission that drops it. Relics and warframe parts link
   to each other's pages.
 - **Prime Resurgence.** Primes and relics in Varzia's current Prime Resurgence rotation
-  are shown in gold, listed even with **Hide vaulted** on, and the status bar says what's
-  in it and until when. A featured Prime's page links her Resurgence relics, and other
-  vaulted Primes show when they were last in Resurgence. Resurgence relic contents aren't
-  in the public drop tables, so RelicView can't list them.
+  are shown in gold and listed first, stay visible with **Hide vaulted** on, and the
+  status bar says what's in the rotation and until when. Resurgence relics are ordinary
+  relics (e.g. Axi B10), so their pages show their full contents. A featured Prime's page
+  links the relics Varzia sells for it, and other vaulted Primes show when they were last
+  in Resurgence.
 - **Mission preferences.** Tick the mission types you enjoy (Survival, Capture, Defense…)
   and RelicView remembers them.
 - **Search.** Look up any relic, item or mission across all drop tables.
@@ -172,6 +173,8 @@ RELICVIEW_SCREENSHOT=/tmp/shot.ppm cargo gui -- --warframe volt
 
 The app captures the window once loading finishes, then quits.
 `RELICVIEW_SCREENSHOT_PAGE=relics` (or `search`, `settings`) captures a different page instead.
+`RELICVIEW_SCREENSHOT_SCROLL=x,y,lines` scrolls the mouse wheel over point (x, y) first,
+for checking scrolled layouts (negative `lines` scrolls up).
 
 ### Changing the icon
 

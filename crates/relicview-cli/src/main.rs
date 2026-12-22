@@ -221,7 +221,12 @@ async fn run() -> Result<()> {
                         r.location
                     )?;
                     writeln!(out, "warframes: {}", r.warframes.join(", "))?;
-                    writeln!(out, "relics:    {}", r.relics.join(", "))?;
+                    let relics = if r.relics.is_empty() {
+                        "(couldn't look up their names)".to_owned()
+                    } else {
+                        r.relics.join(", ")
+                    };
+                    writeln!(out, "relics:    {relics}")?;
                 }
             }
         }

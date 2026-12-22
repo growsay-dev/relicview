@@ -116,45 +116,47 @@ impl WarframesPage {
         ui.add_space(4.0);
         let filter = self.filter.trim().to_lowercase();
         let mut clicked = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            if self.list.is_empty() {
-                ui.weak("No warframes yet. Drop data is downloading…");
-            }
-            let gold = theme::gold(ui.visuals());
-            let resurgence = self.resurgence.as_ref();
-            let in_resurgence =
-                |w: &WarframeSummary| resurgence.is_some_and(|r| r.has_warframe(&w.name));
-            // Resurgence Primes count as available, so Hide vaulted keeps them.
-            let visible = self.list.iter().filter(|w| {
-                !(self.hide_vaulted && w.vaulted() && !in_resurgence(w))
-                    && w.name.to_lowercase().contains(&filter)
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                if self.list.is_empty() {
+                    ui.weak("No warframes yet. Drop data is downloading…");
+                }
+                let gold = theme::gold(ui.visuals());
+                let resurgence = self.resurgence.as_ref();
+                let in_resurgence =
+                    |w: &WarframeSummary| resurgence.is_some_and(|r| r.has_warframe(&w.name));
+                // Resurgence Primes count as available, so Hide vaulted keeps them.
+                let visible = self.list.iter().filter(|w| {
+                    !(self.hide_vaulted && w.vaulted() && !in_resurgence(w))
+                        && w.name.to_lowercase().contains(&filter)
+                });
+                for w in visible {
+                    let selected = self.selected.as_ref() == Some(&w.name);
+                    let text = if in_resurgence(w) {
+                        RichText::new(&w.name).color(gold)
+                    } else if w.vaulted() {
+                        RichText::new(&w.name).weak()
+                    } else {
+                        RichText::new(&w.name)
+                    };
+                    let mut resp = ui.selectable_label(selected, text);
+                    if let Some(r) = resurgence.filter(|_| in_resurgence(w)) {
+                        resp = resp.on_hover_text(format!(
+                            "In Prime Resurgence until {}",
+                            format::local_time(r.expiry)
+                        ));
+                    } else if w.vaulted() {
+                        resp = resp.on_hover_text(format!(
+                            "Vaulted: {} of {} parts farmable",
+                            w.farmable_parts, w.total_parts
+                        ));
+                    }
+                    if resp.clicked() && !selected {
+                        clicked = Some(w.name.clone());
+                    }
+                }
             });
-            for w in visible {
-                let selected = self.selected.as_ref() == Some(&w.name);
-                let text = if in_resurgence(w) {
-                    RichText::new(&w.name).color(gold)
-                } else if w.vaulted() {
-                    RichText::new(&w.name).weak()
-                } else {
-                    RichText::new(&w.name)
-                };
-                let mut resp = ui.selectable_label(selected, text);
-                if let Some(r) = resurgence.filter(|_| in_resurgence(w)) {
-                    resp = resp.on_hover_text(format!(
-                        "In Prime Resurgence until {}",
-                        format::local_time(r.expiry)
-                    ));
-                } else if w.vaulted() {
-                    resp = resp.on_hover_text(format!(
-                        "Vaulted: {} of {} parts farmable",
-                        w.farmable_parts, w.total_parts
-                    ));
-                }
-                if resp.clicked() && !selected {
-                    clicked = Some(w.name.clone());
-                }
-            }
-        });
         if let Some(name) = clicked {
             self.select(&name, tasks);
         }
@@ -191,7 +193,13 @@ impl WarframesPage {
             .auto_shrink(false)
             .show(ui, |ui| {
                 for part in &plan.parts {
-                    nav = show_part(ui, part, !plan.preferred_types.is_empty()).or(nav.take());
+                    nav = show_part(
+                        ui,
+                        part,
+                        !plan.preferred_types.is_empty(),
+                        self.resurgence.as_ref(),
+                    )
+                    .or(nav.take());
                     ui.add_space(8.0);
                 }
             });
@@ -232,9 +240,10 @@ impl WarframesPage {
                     .strong(),
                 );
                 ui.label(format!(
-                    "Buy it from Varzia at {} with Regal Aya, or open her Resurgence relics \
-                     (bought with Aya):",
-                    r.location
+                    "Buy it from Varzia at {} with Regal Aya, or open the relics she sells for \
+                     Aya{}",
+                    r.location,
+                    if r.relics.is_empty() { "." } else { ":" }
                 ));
                 ui.horizontal_wrapped(|ui| {
                     for relic in &r.relics {
@@ -255,7 +264,18 @@ fn normalize(name: &str) -> String {
     n.strip_suffix(" prime").unwrap_or(&n).to_owned()
 }
 
-fn show_part(ui: &mut egui::Ui, part: &PartPlan, has_prefs: bool) -> Option<Nav> {
+fn show_part(
+    ui: &mut egui::Ui,
+    part: &PartPlan,
+    has_prefs: bool,
+    resurgence: Option<&Resurgence>,
+) -> Option<Nav> {
+    let in_resurgence: Vec<&str> = part
+        .relics
+        .iter()
+        .filter(|r| resurgence.is_some_and(|res| res.has_relic(&r.relic)))
+        .map(|r| r.relic.as_str())
+        .collect();
     ui.group(|ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(&part.part).size(17.0).strong());
@@ -264,12 +284,22 @@ fn show_part(ui: &mut egui::Ui, part: &PartPlan, has_prefs: bool) -> Option<Nav>
             .spacing([12.0, 2.0])
             .show(ui, |ui| {
                 ui.strong("Ideal");
-                farm_line(
-                    ui,
-                    part.ideal.as_ref(),
-                    part,
-                    "All relics for this part are vaulted.",
-                );
+                if part.ideal.is_none() && !in_resurgence.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Vaulted, but in Prime Resurgence: {}",
+                            in_resurgence.join(", ")
+                        ))
+                        .color(theme::gold(ui.visuals())),
+                    );
+                } else {
+                    farm_line(
+                        ui,
+                        part.ideal.as_ref(),
+                        part,
+                        "All relics for this part are vaulted.",
+                    );
+                }
                 ui.end_row();
                 ui.strong("Preferred");
                 let missing = if has_prefs {
@@ -284,7 +314,7 @@ fn show_part(ui: &mut egui::Ui, part: &PartPlan, has_prefs: bool) -> Option<Nav>
         egui::CollapsingHeader::new(format!("Relics ({})", part.relics.len()))
             .id_salt(("relics", &part.item))
             .default_open(true)
-            .show(ui, |ui| relic_table(ui, part))
+            .show(ui, |ui| relic_table(ui, part, resurgence))
             .body_returned
             .flatten()
     })
@@ -313,7 +343,7 @@ fn farm_line(ui: &mut egui::Ui, farm: Option<&FarmOption>, part: &PartPlan, miss
     }
 }
 
-fn relic_table(ui: &mut egui::Ui, part: &PartPlan) -> Option<Nav> {
+fn relic_table(ui: &mut egui::Ui, part: &PartPlan, resurgence: Option<&Resurgence>) -> Option<Nav> {
     egui::Grid::new(("relic_table", &part.item))
         .striped(true)
         .num_columns(6)
@@ -332,7 +362,7 @@ fn relic_table(ui: &mut egui::Ui, part: &PartPlan) -> Option<Nav> {
             ui.end_row();
             let mut nav = None;
             for r in &part.relics {
-                nav = relic_row(ui, r).or(nav);
+                nav = relic_row(ui, r, resurgence).or(nav);
                 ui.end_row();
             }
             nav
@@ -340,7 +370,9 @@ fn relic_table(ui: &mut egui::Ui, part: &PartPlan) -> Option<Nav> {
         .inner
 }
 
-fn relic_row(ui: &mut egui::Ui, r: &RelicOption) -> Option<Nav> {
+fn relic_row(ui: &mut egui::Ui, r: &RelicOption, resurgence: Option<&Resurgence>) -> Option<Nav> {
+    let resurgence = resurgence.filter(|res| res.has_relic(&r.relic));
+    let gold = theme::gold(ui.visuals());
     let text = |s: String| {
         if r.vaulted {
             RichText::new(s).weak()
@@ -348,7 +380,9 @@ fn relic_row(ui: &mut egui::Ui, r: &RelicOption) -> Option<Nav> {
             RichText::new(s)
         }
     };
-    let name = if r.vaulted {
+    let name = if resurgence.is_some() {
+        RichText::new(&r.relic).color(gold).strong()
+    } else if r.vaulted {
         RichText::new(&r.relic).weak()
     } else {
         RichText::new(&r.relic).strong()
@@ -365,6 +399,15 @@ fn relic_row(ui: &mut egui::Ui, r: &RelicOption) -> Option<Nav> {
             .map(format::percent)
             .unwrap_or_else(|| "-".into()),
     ));
+    if let Some(res) = resurgence.filter(|_| r.vaulted) {
+        ui.label(RichText::new("Prime Resurgence").color(gold))
+            .on_hover_text(format!(
+                "Vaulted, but sold by Varzia until {}",
+                format::local_time(res.expiry)
+            ));
+        ui.weak("—");
+        return nav;
+    }
     if r.vaulted {
         ui.weak("Vaulted")
             .on_hover_text("No current mission drops this relic.");

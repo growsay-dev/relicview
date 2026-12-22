@@ -186,7 +186,7 @@ impl RelicViewApp {
     fn set_resurgence(&mut self, r: Option<Resurgence>) {
         self.resurgence = r.clone();
         self.warframes.resurgence = r.clone();
-        self.relics.set_resurgence(r, &self.tasks);
+        self.relics.set_resurgence(r);
     }
 
     /// When the current rotation ends, drop it and ask for the next one (at most every
@@ -221,6 +221,14 @@ impl RelicViewApp {
                 self.relics.select(&r, &self.tasks);
             }
         }
+    }
+
+    /// Debug screenshots: everything the page needs has loaded.
+    fn screenshot_ready(&self) -> bool {
+        !self.data.refreshing
+            && self.warframes.is_settled()
+            && self.relics.is_settled()
+            && self.relics.resurgence_checked()
     }
 
     fn save_preferences(&mut self) {
@@ -308,14 +316,18 @@ impl RelicViewApp {
 }
 
 impl eframe::App for RelicViewApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let ready = self.screenshot_ready();
+        if let Some(job) = &mut self.screenshot {
+            job.raw_input(raw, ready);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
         self.check_resurgence_expiry(ui.ctx());
+        let ready = self.screenshot_ready();
         if let Some(job) = &mut self.screenshot {
-            let ready = !self.data.refreshing
-                && self.warframes.is_settled()
-                && self.relics.is_settled()
-                && self.relics.resurgence_checked();
             job.tick(ui.ctx(), ready);
         }
 

@@ -12,7 +12,9 @@ use crate::plan;
 use crate::resurgence::Resurgence;
 
 const PREFERENCES_KEY: &str = "preferences";
-const RESURGENCE_KEY: &str = "resurgence_raw";
+const RESURGENCE_KEY: &str = "resurgence";
+/// Cache key used by earlier versions (raw trader JSON); removed on open.
+const OLD_RESURGENCE_KEY: &str = "resurgence_raw";
 
 /// Cheap to clone: every field is a handle to a shared pool.
 #[derive(Clone)]
@@ -61,6 +63,7 @@ impl RelicService {
         let db = Database::open(&dirs.data_dir, &cfg.db).await?;
         let api = WarframeStatClient::new(&cfg.api)?;
         let drops = DropDataClient::new(&cfg.api)?;
+        db.delete_meta(OLD_RESURGENCE_KEY).await?;
         Ok(Self { api, drops, db })
     }
 
@@ -197,26 +200,48 @@ impl RelicService {
         Ok(plan::relic_detail(relic, &tier, &rows, &sources, &prefs))
     }
 
-    /// The current Prime Resurgence rotation. Fetches the live state and caches it; if the
-    /// API is unreachable, falls back to the cached copy. `None` if nothing is active.
+    /// The current Prime Resurgence rotation, with its relics' real names. Fetches the live
+    /// state and caches it; if the API is unreachable, falls back to the cached copy.
+    /// `None` if no rotation is active.
     pub async fn resurgence(&self) -> Result<Option<Resurgence>> {
-        let known = self.warframes().await?;
-        let raw = match self.api.vault_trader().await {
-            Ok(raw) => {
-                // Only cache responses that parse.
-                if crate::resurgence::parse(&raw, &known).is_ok() {
-                    self.db.set_meta(RESURGENCE_KEY, &raw).await?;
-                }
-                Some(raw)
+        let cached: Option<Resurgence> = self
+            .db
+            .meta(RESURGENCE_KEY)
+            .await?
+            .and_then(|json| serde_json::from_str(&json).ok());
+        let r = match self.fetch_resurgence(cached.as_ref()).await {
+            Ok(r) => {
+                self.db
+                    .set_meta(RESURGENCE_KEY, &serde_json::to_string(&r)?)
+                    .await?;
+                Some(r)
             }
             Err(e) => {
                 tracing::warn!("Prime Resurgence request failed, using cache: {e:#}");
-                self.db.meta(RESURGENCE_KEY).await?
+                cached
             }
         };
-        let Some(raw) = raw else { return Ok(None) };
-        let r = crate::resurgence::parse(&raw, &known)?;
-        Ok(r.is_active(chrono::Utc::now()).then_some(r))
+        Ok(r.filter(|r| r.is_active(chrono::Utc::now())))
+    }
+
+    async fn fetch_resurgence(&self, cached: Option<&Resurgence>) -> Result<Resurgence> {
+        let known = self.warframes().await?;
+        let mut r = crate::resurgence::parse(&self.api.vault_trader().await?, &known)?;
+        // Same rotation as the cache: its relic names are still right.
+        if let Some(c) = cached.filter(|c| c.relic_ids == r.relic_ids && !c.relics.is_empty()) {
+            r.relics = c.relics.clone();
+            return Ok(r);
+        }
+        let mut found = Vec::new();
+        for term in r.item_search_terms() {
+            match self.api.items_by_unique_name(&term).await {
+                Ok(json) => found.push(json),
+                // The rotation's warframes are still worth showing without its relics.
+                Err(e) => tracing::warn!("couldn't look up Resurgence relics: {e:#}"),
+            }
+        }
+        r.resolve_relics(&found)?;
+        Ok(r)
     }
 
     /// Mission types that drop relics, for the preferences screen.

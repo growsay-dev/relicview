@@ -1,0 +1,122 @@
+[
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T4VoidProjectionSevagothHydroidVaultASilver",
+  "name": "Axi B10 Exceptional",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T4VoidProjectionSevagothHydroidVaultAGold",
+  "name": "Axi B10 Flawless",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T4VoidProjectionSevagothHydroidVaultABronze",
+  "name": "Axi B10 Intact",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T4VoidProjectionSevagothHydroidVaultAPlatinum",
+  "name": "Axi B10 Radiant",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T4VoidProjectionSevagothHydroidVaultBSilver",
+  "name": "Axi N14 Exceptional",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T4VoidProjectionSevagothHydroidVaultBGold",
+  "name": "Axi N14 Flawless",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T4VoidProjectionSevagothHydroidVaultBBronze",
+  "name": "Axi N14 Intact",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T4VoidProjectionSevagothHydroidVaultBPlatinum",
+  "name": "Axi N14 Radiant",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T1VoidProjectionSevagothHydroidVaultASilver",
+  "name": "Lith S20 Exceptional",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T1VoidProjectionSevagothHydroidVaultAGold",
+  "name": "Lith S20 Flawless",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T1VoidProjectionSevagothHydroidVaultABronze",
+  "name": "Lith S20 Intact",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T1VoidProjectionSevagothHydroidVaultAPlatinum",
+  "name": "Lith S20 Radiant",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T2VoidProjectionSevagothHydroidVaultASilver",
+  "name": "Meso E8 Exceptional",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T2VoidProjectionSevagothHydroidVaultAGold",
+  "name": "Meso E8 Flawless",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T2VoidProjectionSevagothHydroidVaultABronze",
+  "name": "Meso E8 Intact",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T2VoidProjectionSevagothHydroidVaultAPlatinum",
+  "name": "Meso E8 Radiant",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T3VoidProjectionSevagothHydroidVaultBSilver",
+  "name": "Neo H5 Exceptional",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T3VoidProjectionSevagothHydroidVaultBGold",
+  "name": "Neo H5 Flawless",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T3VoidProjectionSevagothHydroidVaultBBronze",
+  "name": "Neo H5 Intact",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T3VoidProjectionSevagothHydroidVaultBPlatinum",
+  "name": "Neo H5 Radiant",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T3VoidProjectionSevagothHydroidVaultASilver",
+  "name": "Neo N25 Exceptional",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T3VoidProjectionSevagothHydroidVaultAGold",
+  "name": "Neo N25 Flawless",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T3VoidProjectionSevagothHydroidVaultABronze",
+  "name": "Neo N25 Intact",
+  "type": "Relic"
+ },
+ {
+  "uniqueName": "/Lotus/Types/Game/Projections/T3VoidProjectionSevagothHydroidVaultAPlatinum",
+  "name": "Neo N25 Radiant",
+  "type": "Relic"
+ }
+]

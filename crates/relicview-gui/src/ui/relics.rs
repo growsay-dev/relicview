@@ -22,8 +22,7 @@ pub struct RelicsPage {
     pending: Option<String>,
     /// Current Prime Resurgence: its relics are listed first, in gold.
     resurgence: Option<Resurgence>,
-    /// Whether the first Resurgence check has finished (success or not): until then a
-    /// name that isn't a drop-table relic may still be a Resurgence one.
+    /// Whether the first Resurgence check has finished (for debug screenshots).
     resurgence_checked: bool,
 }
 
@@ -62,18 +61,9 @@ impl RelicsPage {
         }
     }
 
-    pub fn set_resurgence(&mut self, r: Option<Resurgence>, tasks: &Tasks) {
+    pub fn set_resurgence(&mut self, r: Option<Resurgence>) {
         self.resurgence = r;
         self.resurgence_checked = true;
-        if let Some(sel) = self.selected.clone()
-            && self.list.iter().all(|r| r.name != sel)
-            && !self.is_resurgence_relic(&sel)
-        {
-            self.selected = None;
-        }
-        if let Some(name) = self.pending.take() {
-            self.select(&name, tasks);
-        }
     }
 
     pub fn resurgence_checked(&self) -> bool {
@@ -86,28 +76,12 @@ impl RelicsPage {
 
     /// Select a relic by name ("axi a6", "Axi A6 Relic"). Waits for the list if needed.
     pub fn select(&mut self, name: &str, tasks: &Tasks) {
-        let wanted = normalize(name);
-        // Resurgence relics aren't in the drop tables and need no loading.
-        if let Some(found) = self
-            .resurgence
-            .as_ref()
-            .and_then(|r| r.relics.iter().find(|n| normalize(n) == wanted))
-        {
-            self.selected = Some(found.clone());
-            self.detail = None;
-            self.loading = false;
-            self.error = None;
-            return;
-        }
         if self.list.is_empty() {
             self.pending = Some(name.to_owned());
             return;
         }
+        let wanted = normalize(name);
         let Some(found) = self.list.iter().find(|r| normalize(&r.name) == wanted) else {
-            if !self.resurgence_checked {
-                self.pending = Some(name.to_owned());
-                return;
-            }
             self.error = Some(format!("no relic named `{name}`"));
             return;
         };
@@ -120,9 +94,7 @@ impl RelicsPage {
     }
 
     pub fn reload(&mut self, tasks: &Tasks) {
-        if let Some(r) = self.selected.clone()
-            && !self.is_resurgence_relic(&r)
-        {
+        if let Some(r) = self.selected.clone() {
             self.loading = true;
             tasks.load_relic(r);
         }
@@ -131,10 +103,7 @@ impl RelicsPage {
     pub fn is_settled(&self) -> bool {
         !self.loading
             && self.pending.is_none()
-            && match &self.selected {
-                None => true,
-                Some(s) => self.detail.is_some() || self.is_resurgence_relic(s),
-            }
+            && (self.selected.is_none() || self.detail.is_some())
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks, warframes: &[String]) -> Option<Nav> {
@@ -155,20 +124,23 @@ impl RelicsPage {
         let filter = self.filter.trim().to_lowercase();
         let matches = |name: &str| name.to_lowercase().contains(&filter);
 
-        // (name, vaulted, in Resurgence): Resurgence relics first.
+        // (name, vaulted, in Resurgence). Resurgence relics are listed first and count as
+        // available, so Hide vaulted keeps them.
         let mut visible: Vec<(&str, bool, bool)> = self
-            .resurgence
+            .list
             .iter()
-            .flat_map(|r| r.relics.iter())
-            .filter(|n| matches(n))
-            .map(|n| (n.as_str(), false, true))
+            .map(|r| {
+                (
+                    r.name.as_str(),
+                    r.vaulted,
+                    self.is_resurgence_relic(&r.name),
+                )
+            })
+            .filter(|&(name, vaulted, res)| {
+                !(self.hide_vaulted && vaulted && !res) && matches(name)
+            })
             .collect();
-        visible.extend(
-            self.list
-                .iter()
-                .filter(|r| !(self.hide_vaulted && r.vaulted) && matches(&r.name))
-                .map(|r| (r.name.as_str(), r.vaulted, false)),
-        );
+        visible.sort_by_key(|&(_, _, res)| !res); // stable: keeps the natural order otherwise
 
         let gold = theme::gold(ui.visuals());
         let until = self
@@ -178,66 +150,44 @@ impl RelicsPage {
         let mut clicked = None;
         let row_height = ui.spacing().interact_size.y;
         // show_rows only lays out the visible rows: the list has ~800 relics.
-        egui::ScrollArea::vertical().show_rows(ui, row_height, visible.len(), |ui, range| {
-            // Rows must stay one line high for show_rows; long names are cut with "…".
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-            if self.list.is_empty() {
-                ui.weak("No relics yet. Drop data is downloading…");
-            }
-            for &(name, vaulted, resurgence) in &visible[range] {
-                let selected = self.selected.as_deref() == Some(name);
-                let text = if resurgence {
-                    RichText::new(name).color(gold)
-                } else if vaulted {
-                    RichText::new(name).weak()
-                } else {
-                    RichText::new(name)
-                };
-                let mut resp = ui.selectable_label(selected, text);
-                if resurgence {
-                    let until = until.as_deref().unwrap_or_default();
-                    resp = resp.on_hover_text(format!(
-                        "{name}\nPrime Resurgence relic, sold by Varzia until {until}"
-                    ));
-                } else if vaulted {
-                    resp = resp.on_hover_text("Vaulted");
+        // auto_shrink(false): fill the panel so the scrollbar sits at its edge, not over the names.
+        egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+            ui,
+            row_height,
+            visible.len(),
+            |ui, range| {
+                // Rows must stay one line high for show_rows; long names are cut with "…".
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                if self.list.is_empty() {
+                    ui.weak("No relics yet. Drop data is downloading…");
                 }
-                if resp.clicked() && !selected {
-                    clicked = Some(name.to_owned());
+                for &(name, vaulted, resurgence) in &visible[range] {
+                    let selected = self.selected.as_deref() == Some(name);
+                    let text = if resurgence {
+                        RichText::new(name).color(gold)
+                    } else if vaulted {
+                        RichText::new(name).weak()
+                    } else {
+                        RichText::new(name)
+                    };
+                    let mut resp = ui.selectable_label(selected, text);
+                    if resurgence {
+                        let until = until.as_deref().unwrap_or_default();
+                        resp = resp.on_hover_text(format!(
+                            "Prime Resurgence: sold by Varzia until {until}"
+                        ));
+                    } else if vaulted {
+                        resp = resp.on_hover_text("Vaulted");
+                    }
+                    if resp.clicked() && !selected {
+                        clicked = Some(name.to_owned());
+                    }
                 }
-            }
-        });
+            },
+        );
         if let Some(name) = clicked {
             self.select(&name, tasks);
         }
-    }
-
-    fn show_resurgence_relic(&self, ui: &mut egui::Ui, name: &str, r: &Resurgence) -> Option<Nav> {
-        let gold = theme::gold(ui.visuals());
-        ui.heading(RichText::new(name).color(gold));
-        ui.label(
-            RichText::new(format!(
-                "Prime Resurgence until {}",
-                format::local_time(r.expiry)
-            ))
-            .color(gold),
-        );
-        ui.add_space(6.0);
-        ui.label(format!(
-            "Sold by Varzia at {} for Aya. Prime Resurgence relics aren't in the public \
-             drop tables, so their exact contents can't be shown here; they hold parts of \
-             the featured Primes:",
-            r.location
-        ));
-        let mut nav = None;
-        ui.horizontal_wrapped(|ui| {
-            for w in &r.warframes {
-                if ui.link(RichText::new(w).color(gold)).clicked() {
-                    nav = Some(Nav::Warframe(w.clone()));
-                }
-            }
-        });
-        nav
     }
 
     fn show_detail(&self, ui: &mut egui::Ui, warframes: &[String]) -> Option<Nav> {
@@ -245,11 +195,14 @@ impl RelicsPage {
             ui.centered_and_justified(|ui| ui.weak("Select a relic."));
             return None;
         };
-        if let Some(r) = self.resurgence.as_ref().filter(|r| r.has_relic(name)) {
-            return self.show_resurgence_relic(ui, name, r);
-        }
+        let resurgence = self.resurgence.as_ref().filter(|r| r.has_relic(name));
+        let gold = theme::gold(ui.visuals());
         ui.horizontal(|ui| {
-            ui.heading(name);
+            if resurgence.is_some() {
+                ui.heading(RichText::new(name).color(gold));
+            } else {
+                ui.heading(name);
+            }
             if let Some(d) = self.detail.as_ref().filter(|d| &d.relic == name) {
                 if d.vaulted {
                     ui.weak("Vaulted")
@@ -262,6 +215,16 @@ impl RelicsPage {
                 ui.spinner();
             }
         });
+        if let Some(r) = resurgence {
+            ui.label(
+                RichText::new(format!(
+                    "In Prime Resurgence until {}: buy it from Varzia at {} with Aya.",
+                    format::local_time(r.expiry),
+                    r.location
+                ))
+                .color(gold),
+            );
+        }
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
