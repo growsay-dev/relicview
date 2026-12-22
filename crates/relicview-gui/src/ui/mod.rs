@@ -58,6 +58,7 @@ pub struct RelicViewApp {
     search: search::SearchPage,
     screenshot: Option<screenshot::ScreenshotJob>,
     resurgence: Option<Resurgence>,
+    settings: settings::SettingsPage,
     /// When Resurgence was last requested (re-checked after the rotation ends).
     resurgence_requested: Option<std::time::Instant>,
 }
@@ -104,6 +105,7 @@ impl RelicViewApp {
             relics: relics::RelicsPage::with_pending(launch.relic),
             search: Default::default(),
             resurgence: None,
+            settings: Default::default(),
             resurgence_requested: Some(std::time::Instant::now()),
         }
     }
@@ -148,6 +150,7 @@ impl RelicViewApp {
                         self.saved_mission_types = p.mission_types.clone();
                         self.prefs = p;
                         self.prefs_loaded = true;
+                        self.settings.on_preferences_loaded();
                     }
                 }
                 Event::PreferencesSaved(r) => {
@@ -225,7 +228,8 @@ impl RelicViewApp {
 
     /// Debug screenshots: everything the page needs has loaded.
     fn screenshot_ready(&self) -> bool {
-        !self.data.refreshing
+        self.prefs_loaded
+            && !self.data.refreshing
             && self.warframes.is_settled()
             && self.relics.is_settled()
             && self.relics.resurgence_checked()
@@ -294,7 +298,7 @@ impl RelicViewApp {
             }
             if let Some(r) = &self.resurgence {
                 ui.separator();
-                let gold = theme::gold(ui.visuals());
+                let gold = theme::resurgence(ui);
                 ui.label(
                     egui::RichText::new(format!(
                         "Prime Resurgence: {} · until {}",
@@ -325,6 +329,7 @@ impl eframe::App for RelicViewApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
+        theme::apply(ui.ctx(), &self.prefs);
         self.check_resurgence_expiry(ui.ctx());
         let ready = self.screenshot_ready();
         if let Some(job) = &mut self.screenshot {
@@ -344,7 +349,8 @@ impl eframe::App for RelicViewApp {
             Page::Settings => {
                 let action = egui::CentralPanel::default()
                     .show(ui, |ui| {
-                        settings::show(ui, &mut self.prefs, &self.mission_types, &self.data)
+                        self.settings
+                            .show(ui, &mut self.prefs, &self.mission_types, &self.data)
                     })
                     .inner;
                 match action {

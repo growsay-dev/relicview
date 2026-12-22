@@ -142,7 +142,7 @@ impl RelicsPage {
             .collect();
         visible.sort_by_key(|&(_, _, res)| !res); // stable: keeps the natural order otherwise
 
-        let gold = theme::gold(ui.visuals());
+        let gold = theme::resurgence(ui);
         let until = self
             .resurgence
             .as_ref()
@@ -196,7 +196,7 @@ impl RelicsPage {
             return None;
         };
         let resurgence = self.resurgence.as_ref().filter(|r| r.has_relic(name));
-        let gold = theme::gold(ui.visuals());
+        let gold = theme::resurgence(ui);
         ui.horizontal(|ui| {
             if resurgence.is_some() {
                 ui.heading(RichText::new(name).color(gold));

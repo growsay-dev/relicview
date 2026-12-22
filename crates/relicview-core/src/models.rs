@@ -105,7 +105,7 @@ pub struct DropData {
 // ---- User preferences ------------------------------------------------------------------
 
 /// Settings the user changes in the app (stored in the database, not the config file).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Preferences {
     /// Mission types (game modes) the player likes to run, e.g. "Capture", "Survival".
     #[serde(default)]
@@ -119,6 +119,34 @@ pub struct Preferences {
     /// "Hide vaulted" ticked on the Relics page.
     #[serde(default)]
     pub hide_vaulted_relics: bool,
+    /// Light background theme instead of dark.
+    #[serde(default)]
+    pub light_mode: bool,
+    /// Pick the Prime Resurgence highlight colour automatically (a gold suited to the theme).
+    #[serde(default = "yes")]
+    pub resurgence_color_auto: bool,
+    /// Custom Prime Resurgence highlight colour, "#RRGGBB", used when
+    /// `resurgence_color_auto` is off.
+    #[serde(default)]
+    pub resurgence_color: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            mission_types: BTreeSet::new(),
+            sidebar_collapsed: false,
+            hide_vaulted_warframes: false,
+            hide_vaulted_relics: false,
+            light_mode: false,
+            resurgence_color_auto: true,
+            resurgence_color: None,
+        }
+    }
 }
 
 // ---- Warframe farming plan -------------------------------------------------------------
@@ -244,6 +272,14 @@ mod tests {
         let p: Preferences = serde_json::from_str(r#"{"mission_types":["Survival"]}"#).unwrap();
         assert!(p.mission_types.contains("Survival"));
         assert!(!p.sidebar_collapsed && !p.hide_vaulted_warframes && !p.hide_vaulted_relics);
+        assert!(!p.light_mode && p.resurgence_color_auto && p.resurgence_color.is_none());
+        assert_eq!(
+            p,
+            Preferences {
+                mission_types: p.mission_types.clone(),
+                ..Default::default()
+            }
+        );
     }
 
     #[test]

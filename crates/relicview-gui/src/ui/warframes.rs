@@ -122,7 +122,7 @@ impl WarframesPage {
                 if self.list.is_empty() {
                     ui.weak("No warframes yet. Drop data is downloading…");
                 }
-                let gold = theme::gold(ui.visuals());
+                let gold = theme::resurgence(ui);
                 let resurgence = self.resurgence.as_ref();
                 let in_resurgence =
                     |w: &WarframeSummary| resurgence.is_some_and(|r| r.has_warframe(&w.name));
@@ -211,7 +211,7 @@ impl WarframesPage {
     /// Gold banner if `name` is in the current Prime Resurgence; for other vaulted Primes,
     /// when they were last in it.
     fn resurgence_banner(&self, ui: &mut egui::Ui, name: &str) -> Option<Nav> {
-        let gold = theme::gold(ui.visuals());
+        let gold = theme::resurgence(ui);
         let r = self.resurgence.as_ref()?;
         if !r.has_warframe(name) {
             let vaulted = self.list.iter().any(|w| w.name == name && w.vaulted());
@@ -290,7 +290,7 @@ fn show_part(
                             "Vaulted, but in Prime Resurgence: {}",
                             in_resurgence.join(", ")
                         ))
-                        .color(theme::gold(ui.visuals())),
+                        .color(theme::resurgence(ui)),
                     );
                 } else {
                     farm_line(
@@ -372,7 +372,7 @@ fn relic_table(ui: &mut egui::Ui, part: &PartPlan, resurgence: Option<&Resurgenc
 
 fn relic_row(ui: &mut egui::Ui, r: &RelicOption, resurgence: Option<&Resurgence>) -> Option<Nav> {
     let resurgence = resurgence.filter(|res| res.has_relic(&r.relic));
-    let gold = theme::gold(ui.visuals());
+    let gold = theme::resurgence(ui);
     let text = |s: String| {
         if r.vaulted {
             RichText::new(s).weak()

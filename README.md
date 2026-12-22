@@ -31,6 +31,9 @@ quick lookups and scripting.
 - **Mission preferences.** Tick the mission types you enjoy (Survival, Capture, Defense…)
   and RelicView remembers them.
 - **Search.** Look up any relic, item or mission across all drop tables.
+- **Theme.** Switch between dark and light mode in Settings, and pick your own Prime
+  Resurgence highlight colour as a hex code (e.g. `#F2C254`), or leave it on
+  **Automatic** for a gold that suits the theme.
 - **Works offline.** Drop tables are kept locally and refreshed automatically when
   Digital Extremes publishes new ones. The last Prime Resurgence rotation is cached too,
   and checked again when it ends.
@@ -105,7 +108,7 @@ Settings are layered; later layers override earlier ones:
 4. Command-line flags: `--config FILE`, `--set section.key=value`, and for the app
    `--width`, `--height`, `--x`, `--y`, `--maximized`, `--warframe NAME`, `--relic NAME`
 
-Your preferences (mission types, sidebar state, Hide vaulted), the downloaded drop tables and the
+Your preferences (mission types, sidebar state, Hide vaulted, theme), the downloaded drop tables and the
 cached Prime Resurgence rotation are stored in a local SQLite database:
 
 - Linux: `~/.local/share/relicview/relicview.db`
