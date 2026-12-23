@@ -6,7 +6,9 @@
 //!
 //! Which picture belongs to which item comes from the warframestat.us `/warframes` and
 //! `/items` lists ([`ItemImages`]). Weapon part icons ([`weapon_part_icon`]) and relic
-//! icons ([`relic_icon`]) are fixed names instead.
+//! icons ([`relic_icon`]) are fixed names instead. A new Prime's picture is often on the
+//! image server before the lists name it, so a Prime the lists don't have yet gets the
+//! usual name ([`usual_portrait_name`]).
 
 use std::collections::BTreeMap;
 
@@ -44,12 +46,14 @@ pub struct WarframeImages {
 }
 
 impl ItemImages {
-    /// Picture of a Prime warframe or weapon, e.g. "Volt Prime".
-    pub fn portrait(&self, prime: &str) -> Option<&str> {
-        match self.warframes.get(prime) {
-            Some(images) => Some(images.portrait.as_str()),
-            None => self.weapons.get(prime).map(String::as_str),
-        }
+    /// Picture of a Prime warframe or weapon, e.g. "Volt Prime" -> "VoltPrime.png".
+    /// A Prime the lists don't have yet gets the usual name, which may not exist.
+    pub fn portrait(&self, prime: &str) -> Option<String> {
+        let listed = match self.warframes.get(prime) {
+            Some(images) => Some(&images.portrait),
+            None => self.weapons.get(prime),
+        };
+        listed.cloned().or_else(|| usual_portrait_name(prime))
     }
 
     /// Icon of a Prime part. `part` is RelicView's part label, e.g. "Blueprint",
@@ -161,6 +165,20 @@ impl ItemImages {
     }
 }
 
+/// The name most Prime pictures follow: the item's name without spaces or punctuation,
+/// e.g. "Kullervo Prime" -> "KullervoPrime.png". Only for names ending in " Prime".
+pub fn usual_portrait_name(prime: &str) -> Option<String> {
+    if !prime.ends_with(" Prime") {
+        return None;
+    }
+    let letters: String = prime
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let name = format!("{letters}.png");
+    is_safe_image_name(&name).then_some(name)
+}
+
 /// Icon of a Prime weapon part, e.g. "Barrel" -> "GenericGunPrimeBarrel.png". Every Prime
 /// weapon's parts use DE's generic icons, so they're fixed here; the lists that name them
 /// per weapon are several megabytes.
@@ -232,7 +250,10 @@ mod tests {
         ]"#;
         let images = ItemImages::parse(json, Timestamp::UNIX_EPOCH).unwrap();
         assert_eq!(images.warframes.len(), 1, "only Primes are kept");
-        assert_eq!(images.portrait("Volt Prime"), Some("VoltPrime.png"));
+        assert_eq!(
+            images.portrait("Volt Prime").as_deref(),
+            Some("VoltPrime.png")
+        );
         assert_eq!(
             images.part_icon("Volt Prime", "Blueprint"),
             Some("blueprint.png")
@@ -251,7 +272,11 @@ mod tests {
             Some("GenericWarframePrimeHelmet.png"),
             "a Prime missing from the list gets the usual icon"
         );
-        assert_eq!(images.portrait("Kullervo Prime"), None);
+        assert_eq!(
+            images.portrait("Kullervo Prime").as_deref(),
+            Some("KullervoPrime.png"),
+            "a Prime missing from the list gets the usual name"
+        );
     }
 
     #[test]
@@ -265,7 +290,10 @@ mod tests {
           {"name": "Braton", "category": "Primary", "imageName": "Braton.png"}
         ]"#;
         images.add_items(items).unwrap();
-        assert_eq!(images.portrait("Braton Prime"), Some("BratonPrime.png"));
+        assert_eq!(
+            images.portrait("Braton Prime").as_deref(),
+            Some("BratonPrime.png")
+        );
         assert_eq!(images.portrait("Braton"), None, "only Primes are kept");
         assert_eq!(
             images.part_icon("Braton Prime", "Barrel"),

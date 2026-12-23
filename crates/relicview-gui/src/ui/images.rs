@@ -95,7 +95,7 @@ impl ImageCache {
     /// File name of a Prime warframe's or weapon's picture, e.g. "VoltPrime.png".
     pub fn portrait_name(&self, prime: &str) -> Option<String> {
         let shared = self.lock();
-        Some(shared.item_images.as_ref()?.portrait(prime)?.to_owned())
+        shared.item_images.as_ref()?.portrait(prime)
     }
 
     /// File name of a resource's icon, e.g. "Neurodes" -> "ComponentNeurode.png".
