@@ -20,6 +20,7 @@ pub struct AppConfig {
     pub db: DbConfig,
     pub ui: UiConfig,
     pub log: LogConfig,
+    pub update: UpdateConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,6 +52,16 @@ pub struct UiConfig {
     pub window_y: Option<f32>,
     #[serde(default)]
     pub maximized: bool,
+}
+
+/// Where app updates come from (see [`crate::update`]).
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateConfig {
+    /// GitHub's "latest release" API address for the project.
+    pub latest_release_url: String,
+    /// Release files are only downloaded from addresses starting with this.
+    pub download_url_prefix: String,
+    pub timeout_secs: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

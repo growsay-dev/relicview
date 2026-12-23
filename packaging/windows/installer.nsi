@@ -4,10 +4,19 @@
 ;
 ; Installs per user (no admin prompt) into %LOCALAPPDATA%\Programs\RelicView, like
 ; VS Code's user installer. User data in %APPDATA%\relicview is left alone on uninstall.
+;
+; Installing over an earlier version is a clean reinstall: the installer waits for
+; RelicView to close, runs the old version's uninstaller (which keeps user data), then
+; installs. The earlier choices for the PATH entry and desktop shortcut are kept.
+;
+; RelicView updates itself by running this installer as `setup.exe /S /UPDATE`: silent,
+; and RelicView is started again when it's done.
 
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!include "Sections.nsh"
 !include "StrFunc.nsh"
 !include "WinMessages.nsh"
 ${Using:StrFunc} StrStr
@@ -60,6 +69,8 @@ VIAddVersionKey "LegalCopyright" ""
 
 Section "${APPNAME} (required)" SecMain
   SectionIn RO
+  Call WaitForAppToClose
+  Call UninstallPrevious
   SetOutPath "$INSTDIR"
   File "${BINDIR}\relicview.exe"
   File "${BINDIR}\relicview-cli.exe"
@@ -103,6 +114,59 @@ SectionEnd
 Section /o "Desktop shortcut" SecDesktop
   CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\relicview.exe"
 SectionEnd
+
+; ---- Reinstalls and updates -------------------------------------------------------------
+
+Function .onInit
+  ; Installing over an earlier version: keep its PATH and desktop shortcut choices.
+  ReadRegStr $0 HKCU "Software\${APPNAME}" "InstallDir"
+  ${If} $0 != ""
+    ReadRegDWORD $1 HKCU "Software\${APPNAME}" "AddedToPath"
+    ${If} $1 != 1
+      !insertmacro UnselectSection ${SecPath}
+    ${EndIf}
+    ${If} ${FileExists} "$DESKTOP\${APPNAME}.lnk"
+      !insertmacro SelectSection ${SecDesktop}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; RelicView starts this installer just before it closes, so its files may still be in use
+; for a moment. Wait up to 15 seconds for them to be free.
+Function WaitForAppToClose
+  StrCpy $R0 0
+  ${DoWhile} $R0 < 75
+    ClearErrors
+    ; Delete sets the error flag only for a file that exists and can't be deleted.
+    Delete "$INSTDIR\relicview.exe"
+    Delete "$INSTDIR\relicview-cli.exe"
+    ${IfNot} ${Errors}
+      ${Break}
+    ${EndIf}
+    Sleep 200
+    IntOp $R0 $R0 + 1
+  ${Loop}
+FunctionEnd
+
+; Run the installed version's own uninstaller, silently and in place (_?= makes ExecWait
+; wait for it), so files that version had and this one doesn't are removed too.
+Function UninstallPrevious
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+    DetailPrint "Removing the previous version"
+    ExecWait '"$INSTDIR\uninstall.exe" /S _?=$INSTDIR'
+    Delete "$INSTDIR\uninstall.exe"
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  ; Started by RelicView's updater: open the new version.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\relicview.exe"'
+  ${EndIf}
+FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "The RelicView app and the relicview-cli command-line tool."

@@ -1,7 +1,7 @@
 //! HTTP clients for external web APIs.
 
 mod drops;
-mod http;
+pub(crate) mod http;
 mod public_export;
 mod warframestat;
 

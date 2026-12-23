@@ -20,11 +20,13 @@ mod settings;
 mod tabs;
 mod tasks;
 mod theme;
+mod update;
 mod wiki;
 
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui;
+use relicview_core::update::Updater;
 use relicview_core::{DataInfo, Preferences, RefreshOutcome, RelicService, Resurgence};
 use tokio::runtime::Handle;
 
@@ -33,6 +35,7 @@ use history::{History, Location};
 use nav::{Nav, Page};
 use settings::SettingsAction;
 use tasks::{Event, Tasks};
+use update::{CheckTrigger, Updates};
 
 /// What to show first (from command-line flags).
 #[derive(Debug, Default)]
@@ -95,12 +98,21 @@ pub struct RelicViewApp {
     history: History,
     /// When Resurgence was last requested (re-checked after the rotation ends).
     resurgence_requested: Option<std::time::Instant>,
+    /// New versions of RelicView.
+    updates: Updates,
 }
 
 impl RelicViewApp {
-    pub fn new(rt: Handle, ctx: egui::Context, service: RelicService, launch: Launch) -> Self {
+    pub fn new(
+        rt: Handle,
+        ctx: egui::Context,
+        service: RelicService,
+        updater: Updater,
+        launch: Launch,
+    ) -> Self {
         let (tx, rx) = channel();
-        let tasks = Tasks::new(rt, tx, ctx, service);
+        let tasks = Tasks::new(rt, tx, ctx, service, updater);
+        tasks.clean_up_update_files();
 
         // Show whatever is already in the database right away, then check for new data.
         tasks.run(|s| async move { Event::DataInfo(s.data_info().await) });
@@ -165,10 +177,11 @@ impl RelicViewApp {
             wiki,
             history: History::default(),
             resurgence_requested: Some(std::time::Instant::now()),
+            updates: Updates::default(),
         }
     }
 
-    fn handle_events(&mut self) {
+    fn handle_events(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::DataInfo(r) => {
@@ -239,6 +252,11 @@ impl RelicViewApp {
                         self.relics.hide_vaulted = p.hide_vaulted_relics;
                         self.relics.order = p.relic_list_order;
                         self.saved_plan_inputs = PlanInputs::from_preferences(&p);
+                        let first_load = !self.prefs_loaded;
+                        // Screenshot runs drive the app by script: no surprise restarts.
+                        if first_load && p.auto_update && self.screenshot.is_none() {
+                            self.updates.check(&self.tasks, CheckTrigger::Startup);
+                        }
                         self.prefs = p;
                         self.prefs_loaded = true;
                         self.settings.on_preferences_loaded();
@@ -262,6 +280,10 @@ impl RelicViewApp {
                     let r = self.ok(r).unwrap_or_else(|| self.resurgence.clone());
                     self.set_resurgence(r);
                 }
+                Event::UpdateChecked { trigger, result } => {
+                    self.updates.on_checked(&self.tasks, trigger, result)
+                }
+                Event::UpdateInstalled(r) => self.updates.on_installed(ctx, r),
             }
         }
     }
@@ -545,7 +567,7 @@ impl eframe::App for RelicViewApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.handle_events();
+        self.handle_events(ui.ctx());
         theme::apply(ui.ctx(), &self.prefs);
         sections::apply(ui.ctx(), &self.prefs);
         self.check_resurgence_expiry(ui.ctx());
@@ -579,8 +601,14 @@ impl eframe::App for RelicViewApp {
             Page::Settings => {
                 let action = egui::CentralPanel::default()
                     .show(ui, |ui| {
-                        self.settings
-                            .show(ui, &mut self.prefs, &self.mission_types, &self.data)
+                        self.settings.show(
+                            ui,
+                            &mut self.prefs,
+                            &self.mission_types,
+                            &self.data,
+                            &self.updates,
+                            &self.tasks.updater.install_kind,
+                        )
                     })
                     .inner;
                 match action {
@@ -589,6 +617,9 @@ impl eframe::App for RelicViewApp {
                     SettingsAction::Refresh { force } => {
                         self.data.refreshing = true;
                         self.tasks.refresh(force);
+                    }
+                    SettingsAction::CheckForUpdate => {
+                        self.updates.check(&self.tasks, CheckTrigger::Button)
                     }
                 }
             }
@@ -600,6 +631,7 @@ impl eframe::App for RelicViewApp {
         if let Some(nav) = nav {
             self.navigate(nav);
         }
+        self.updates.dialog(ui, &self.tasks);
         // Remember where this frame ended up, for Back and Forward.
         self.history
             .observe(self.location(), self.prefs.history_size);

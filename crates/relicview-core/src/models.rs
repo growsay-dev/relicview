@@ -165,6 +165,9 @@ pub struct Preferences {
     /// How many places Back can return to (see `HISTORY_SIZES`).
     #[serde(default = "default_history_size")]
     pub history_size: usize,
+    /// Check for a new RelicView release at startup and install it without asking.
+    #[serde(default = "yes")]
+    pub auto_update: bool,
 }
 
 /// The history sizes Settings offers, and the default.
@@ -306,6 +309,7 @@ impl Default for Preferences {
             prime_list_order: ListOrder::default(),
             relic_list_order: ListOrder::default(),
             chances: ChanceSettings::default(),
+            auto_update: true,
         }
     }
 }

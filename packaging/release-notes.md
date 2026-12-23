@@ -30,7 +30,10 @@ drops this comment; fill in "What's new" when reviewing the draft release.
   public drop tables, Prime Resurgence data and item pictures from the community
   [warframestat.us](https://warframestat.us) services, and crafting recipes from
   Digital Extremes' own public game data export, over HTTPS only, with limits on how
-  much data it accepts. Your settings and the downloaded data stay on your computer.
+  much data it accepts. It also checks this repository's GitHub releases for a new
+  version (turn this off under Settings → Updates). Updates are checked against
+  `SHA256SUMS` before they're installed. Your settings and the downloaded data stay on
+  your computer.
 - **No admin rights.** Both installers install for the current user only. The Windows
   installer only adds RelicView's folder to *your* PATH if you check that option, and
   removes exactly that entry when uninstalled.

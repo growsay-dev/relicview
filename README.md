@@ -125,8 +125,10 @@ RelicView **does not interact with Warframe in any way**:
   services (`drops.`, `api.` and `cdn.warframestat.us`, whose pictures are served from
   the [warframe-items](https://github.com/WFCD/warframe-items) project on GitHub), and
   crafting recipes from Digital Extremes' own public game data export
-  (`origin.warframe.com` and `content.warframe.com`). It makes no other network
-  connections, only over HTTPS, and limits how much data it will accept from them.
+  (`origin.warframe.com` and `content.warframe.com`). The only other connection is the
+  check for a new version of RelicView on GitHub (`api.github.com`, and `github.com` for
+  the download), which can be turned off. Everything goes over HTTPS, with limits on
+  how much data it accepts.
 
 ## Getting started
 
@@ -144,6 +146,20 @@ Download the latest release from the
 
 The release notes explain the Windows SmartScreen warning and how to check your download
 against `SHA256SUMS`.
+
+### Updates
+
+With **Settings → Updates → Update automatically** on (the default), RelicView checks
+GitHub for a new release every time it starts and installs it, then restarts. The update
+is a clean reinstall: the Windows installer runs the old version's uninstaller first, and
+on Linux `install.sh` removes the old files first. Your settings and downloaded data are
+kept, and on Windows so are your PATH and desktop shortcut choices. Every download is
+checked against the release's `SHA256SUMS` before it's installed. **Check for a new
+version** in the same section checks right away and asks before installing.
+
+Only copies installed with the Windows installer or with `install.sh` update themselves.
+The portable Windows zip and a Linux copy run from its extracted folder show a link to
+the release page instead.
 
 Start RelicView from your app menu, or from a terminal to open it straight on a warframe
 or weapon: `relicview --warframe volt` or `relicview --weapon braton`.

@@ -1,16 +1,22 @@
 //! Preferences (saved in the database) and drop-data controls.
 
 use eframe::egui::{self, RichText};
+use relicview_core::update::{CURRENT_VERSION, InstallKind};
 use relicview_core::{HISTORY_SIZES, Preferences};
 
 use super::DataState;
 use super::theme::{self, Highlight};
+use super::update::Updates;
 
 /// What the user did on this page this frame.
 pub enum SettingsAction {
     None,
     PreferencesChanged,
-    Refresh { force: bool },
+    Refresh {
+        force: bool,
+    },
+    /// "Check for a new version" was clicked.
+    CheckForUpdate,
 }
 
 /// State the Settings page keeps between frames.
@@ -42,8 +48,10 @@ impl SettingsPage {
         prefs: &mut Preferences,
         mission_types: &[String],
         data: &DataState,
+        updates: &Updates,
+        install_kind: &InstallKind,
     ) -> SettingsAction {
-        show(ui, prefs, mission_types, data, self)
+        show(ui, prefs, mission_types, data, updates, install_kind, self)
     }
 
     fn color_box(&mut self, highlight: Highlight) -> &mut ColorBox {
@@ -199,6 +207,62 @@ fn layout_section(ui: &mut egui::Ui, prefs: &mut Preferences) -> bool {
     changed
 }
 
+/// The app's version and update settings.
+fn updates_section(
+    ui: &mut egui::Ui,
+    prefs: &mut Preferences,
+    updates: &Updates,
+    install_kind: &InstallKind,
+) -> Option<SettingsAction> {
+    let mut action = None;
+    ui.add_space(16.0);
+    ui.separator();
+    ui.strong("Updates");
+    ui.label(format!(
+        "RelicView {CURRENT_VERSION}. {}",
+        install_kind.description()
+    ));
+    egui::Grid::new("updates")
+        .num_columns(2)
+        .spacing([16.0, 8.0])
+        .show(ui, |ui| {
+            ui.label("Update automatically");
+            ui.horizontal(|ui| {
+                ui.label("Off");
+                let toggled = toggle_switch(ui, &mut prefs.auto_update)
+                    .on_hover_text(
+                        "When on, RelicView checks for a new version every time it starts \
+                         and installs it (a clean reinstall that keeps your settings). \
+                         Copies that can't update themselves show a link instead.",
+                    )
+                    .changed();
+                if toggled {
+                    action = Some(SettingsAction::PreferencesChanged);
+                }
+                ui.label("On");
+            });
+            ui.end_row();
+        });
+    ui.horizontal(|ui| {
+        let check = ui
+            .add_enabled(
+                !updates.busy(),
+                egui::Button::new("Check for a new version"),
+            )
+            .on_hover_text("Asks before installing anything");
+        if check.clicked() {
+            action = Some(SettingsAction::CheckForUpdate);
+        }
+        if updates.busy() {
+            ui.spinner();
+        }
+        if let Some(status) = updates.status_text() {
+            ui.label(status);
+        }
+    });
+    action
+}
+
 /// An on/off switch, like a phone settings toggle. `true` = knob on the right.
 fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     let size = ui.spacing().interact_size.y * egui::vec2(2.0, 1.0);
@@ -238,6 +302,8 @@ fn show(
     prefs: &mut Preferences,
     mission_types: &[String],
     data: &DataState,
+    updates: &Updates,
+    install_kind: &InstallKind,
     page: &mut SettingsPage,
 ) -> SettingsAction {
     let mut action = SettingsAction::None;
@@ -329,6 +395,10 @@ fn show(
                 ui.spinner();
             }
         });
+
+        if let Some(a) = updates_section(ui, prefs, updates, install_kind) {
+            action = a;
+        }
     });
     action
 }

@@ -18,6 +18,7 @@ pub mod resurgence;
 pub mod rotations;
 pub mod service;
 pub mod squad;
+pub mod update;
 
 #[cfg(feature = "clap")]
 pub mod args;

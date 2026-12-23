@@ -7,6 +7,7 @@ use std::future::Future;
 use std::sync::mpsc::Sender;
 
 use eframe::egui;
+use relicview_core::update::{Release, Restart, Updater};
 use relicview_core::{
     DataInfo, Preferences, PrimePlan, PrimeSummary, RefreshOutcome, RelicDetail, RelicService,
     RelicSummary, ResourceDetail, ResourceSummary, Resurgence, SearchResult,
@@ -14,6 +15,7 @@ use relicview_core::{
 use tokio::runtime::Handle;
 
 use super::images::ImageCache;
+use super::update::CheckTrigger;
 
 /// Results of background work, sent back to the UI.
 pub enum Event {
@@ -42,6 +44,13 @@ pub enum Event {
         resource: String,
         result: anyhow::Result<Box<ResourceDetail>>,
     },
+    /// The latest release, if it's newer than this build.
+    UpdateChecked {
+        trigger: CheckTrigger,
+        result: anyhow::Result<Option<Release>>,
+    },
+    /// An update was downloaded and installed (Windows: its installer is ready to run).
+    UpdateInstalled(anyhow::Result<Restart>),
 }
 
 #[derive(Clone)]
@@ -52,10 +61,18 @@ pub struct Tasks {
     service: RelicService,
     /// Item pictures. Kept here because every page already receives `Tasks`.
     pub images: ImageCache,
+    /// App updates from GitHub releases.
+    pub updater: Updater,
 }
 
 impl Tasks {
-    pub fn new(rt: Handle, tx: Sender<Event>, ctx: egui::Context, service: RelicService) -> Self {
+    pub fn new(
+        rt: Handle,
+        tx: Sender<Event>,
+        ctx: egui::Context,
+        service: RelicService,
+        updater: Updater,
+    ) -> Self {
         let images = ImageCache::new(rt.clone(), ctx.clone(), service.clone());
         Self {
             rt,
@@ -63,7 +80,39 @@ impl Tasks {
             ctx,
             service,
             images,
+            updater,
         }
+    }
+
+    /// Like [`Tasks::run`], for work that needs the updater instead of the service.
+    fn run_update<F, Fut>(&self, job: F)
+    where
+        F: FnOnce(Updater) -> Fut,
+        Fut: Future<Output = Event> + Send + 'static,
+    {
+        let fut = job(self.updater.clone());
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        self.rt.spawn(async move {
+            let _ = tx.send(fut.await);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Delete files left over from the last update (nothing is reported back).
+    pub fn clean_up_update_files(&self) {
+        let updater = self.updater.clone();
+        self.rt.spawn(async move { updater.clean_up().await });
+    }
+
+    pub fn check_for_update(&self, trigger: CheckTrigger) {
+        self.run_update(move |u| async move {
+            let result = u.check().await;
+            Event::UpdateChecked { trigger, result }
+        });
+    }
+
+    pub fn install_update(&self, release: Release) {
+        self.run_update(|u| async move { Event::UpdateInstalled(u.install(&release).await) });
     }
 
     /// Run `job` with the service in the background and deliver its event.

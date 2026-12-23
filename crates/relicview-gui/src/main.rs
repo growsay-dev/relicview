@@ -7,6 +7,7 @@ mod ui;
 
 use anyhow::Result;
 use clap::Parser;
+use relicview_core::update::Updater;
 use relicview_core::{AppConfig, AppDirs, RelicService, logging};
 
 use cli::GuiArgs;
@@ -27,6 +28,7 @@ fn main() -> Result<()> {
     // The GUI must own the main thread, so async work runs on a separate tokio runtime.
     let rt = tokio::runtime::Runtime::new()?;
     let service = rt.block_on(RelicService::open(&cfg, &dirs))?;
+    let updater = Updater::new(&cfg.update, &dirs)?;
 
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_app_id(APP_ID)
@@ -61,6 +63,7 @@ fn main() -> Result<()> {
                 handle,
                 cc.egui_ctx.clone(),
                 service,
+                updater,
                 launch,
             )))
         }),

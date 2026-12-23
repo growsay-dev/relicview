@@ -45,6 +45,13 @@ maximized = false
 # window_x = 100.0
 # window_y = 100.0
 
+[update]
+# New versions of RelicView. Checked when the app starts if "Update automatically" is on
+# in Settings, and by Settings -> "Check for updates".
+latest_release_url = "https://api.github.com/repos/growsay-dev/relicview/releases/latest"
+download_url_prefix = "https://github.com/growsay-dev/relicview/releases/download/"
+timeout_secs = 120
+
 [log]
 # tracing filter syntax; the RUST_LOG env var takes precedence if set
 filter = "warn,relicview=info,relicview_core=info"
