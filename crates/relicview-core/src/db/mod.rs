@@ -11,7 +11,11 @@ use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 
 use crate::config::DbConfig;
-use crate::models::{BountyReward, DataInfo, DropData, DropEntry, MissionNode, MissionReward};
+use crate::models::{
+    BountyReward, DataInfo, DropData, DropEntry, DropSource, MissionNode, MissionReward,
+    OtherDropKind,
+};
+use crate::non_primes::DropRow;
 
 /// A part inside a relic, at one refinement.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -150,6 +154,7 @@ impl Database {
             "DELETE FROM relics",
             "DELETE FROM enemy_resource_drops",
             "DELETE FROM bounty_rewards",
+            "DELETE FROM other_drops",
         ] {
             sqlx::query(sql).execute(&mut *tx).await?;
         }
@@ -230,6 +235,21 @@ impl Database {
             .bind(&b.item)
             .bind(&b.rarity)
             .bind(b.chance)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        for d in &data.other_drops {
+            sqlx::query(
+                "INSERT INTO other_drops (kind, source, rotation, item, rarity, chance)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(d.kind.as_str())
+            .bind(&d.source)
+            .bind(&d.rotation)
+            .bind(&d.item)
+            .bind(&d.rarity)
+            .bind(d.chance)
             .execute(&mut *tx)
             .await?;
         }
@@ -445,6 +465,103 @@ impl Database {
         Ok(items.into_iter().collect())
     }
 
+    /// Every item that a star chart mission, bounty or other reward ([`OtherDropKind`])
+    /// can be, lowercased: whatever relics aren't the only source of. Event and Conclave
+    /// missions are left out.
+    pub async fn dropped_items(&self) -> Result<HashSet<String>> {
+        let items: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT lower(mr.item)
+             FROM mission_rewards mr JOIN missions m ON m.id = mr.mission_id
+             WHERE m.is_event = 0 AND m.game_mode <> 'Conclave'
+             UNION SELECT lower(item) FROM bounty_rewards
+             UNION SELECT lower(item) FROM other_drops",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(items.into_iter().collect())
+    }
+
+    /// Every star chart mission reward, bounty reward and other reward that is one of
+    /// `items` (lowercased: the drop tables capitalize some names differently from DE's
+    /// export). Event and Conclave missions are left out.
+    pub async fn drop_rows(&self, items: &[String]) -> Result<Vec<DropRow>> {
+        let wanted = serde_json::to_string(items)?;
+        let missions: Vec<MissionDropRow> = sqlx::query_as(
+            "SELECT mr.item, m.planet, m.node, m.game_mode, mr.rotation, mr.chance
+             FROM mission_rewards mr JOIN missions m ON m.id = mr.mission_id
+             WHERE m.is_event = 0 AND m.game_mode <> 'Conclave'
+               AND lower(mr.item) IN (SELECT value FROM json_each(?))
+             ORDER BY m.planet, m.node",
+        )
+        .bind(&wanted)
+        .fetch_all(&self.pool)
+        .await?;
+        let bounties: Vec<BountyDropRow> = sqlx::query_as(
+            "SELECT item, level, rotation, stage, chance FROM bounty_rewards
+             WHERE lower(item) IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+        )
+        .bind(&wanted)
+        .fetch_all(&self.pool)
+        .await?;
+        let others: Vec<OtherDropRow> = sqlx::query_as(
+            "SELECT item, kind, source, rotation, chance FROM other_drops
+             WHERE lower(item) IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+        )
+        .bind(&wanted)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut rows = Vec::new();
+        for row in missions {
+            let source = DropSource::Mission {
+                planet: row.planet,
+                node: row.node,
+                game_mode: row.game_mode,
+                rotation: row.rotation,
+            };
+            rows.push(DropRow {
+                item: row.item,
+                source,
+                chance: row.chance,
+            });
+        }
+        for row in bounties {
+            // The drop tables write some levels with two spaces ("Level  50 - 55").
+            let bounty = row.level.split_whitespace().collect::<Vec<_>>().join(" ");
+            let source = DropSource::Bounty {
+                bounty,
+                rotation: row.rotation,
+                stage: row.stage,
+            };
+            rows.push(DropRow {
+                item: row.item,
+                source,
+                chance: row.chance,
+            });
+        }
+        for row in others {
+            let source = match OtherDropKind::from_database(&row.kind) {
+                Some(OtherDropKind::Enemy) => DropSource::Enemy { enemy: row.source },
+                Some(OtherDropKind::Key) => DropSource::Key {
+                    key: row.source,
+                    rotation: row.rotation,
+                },
+                Some(OtherDropKind::Special) => DropSource::Special {
+                    mission: row.source,
+                    rotation: row.rotation,
+                },
+                Some(OtherDropKind::Sortie) => DropSource::Sortie,
+                None => continue,
+            };
+            rows.push(DropRow {
+                item: row.item,
+                source,
+                chance: row.chance,
+            });
+        }
+        Ok(rows)
+    }
+
     pub async fn relic_mission_types(&self) -> Result<Vec<String>> {
         let rows: Vec<(String,)> = sqlx::query_as(
             "SELECT DISTINCT m.game_mode FROM missions m
@@ -459,6 +576,39 @@ impl Database {
 }
 
 // ---- Reward boards (see `crate::reward_boards`) ----
+
+// ---- Drops of non-Prime parts (see `Database::drop_rows`) ----
+
+/// A star chart mission reward, as [`Database::drop_rows`] reads it.
+#[derive(sqlx::FromRow)]
+struct MissionDropRow {
+    item: String,
+    planet: String,
+    node: String,
+    game_mode: String,
+    rotation: Option<String>,
+    chance: f64,
+}
+
+/// A bounty reward, as [`Database::drop_rows`] reads it.
+#[derive(sqlx::FromRow)]
+struct BountyDropRow {
+    item: String,
+    level: String,
+    rotation: Option<String>,
+    stage: Option<String>,
+    chance: f64,
+}
+
+/// A row of `other_drops`, as [`Database::drop_rows`] reads it.
+#[derive(sqlx::FromRow)]
+struct OtherDropRow {
+    item: String,
+    kind: String,
+    source: String,
+    rotation: Option<String>,
+    chance: f64,
+}
 
 /// A row of `bounty_rewards`.
 #[derive(sqlx::FromRow)]
@@ -717,6 +867,14 @@ mod tests {
                 rarity: "Uncommon".into(),
                 chance: 17.39,
             }],
+            other_drops: vec![OtherDrop {
+                kind: OtherDropKind::Enemy,
+                source: "Exploiter Orb".into(),
+                rotation: None,
+                item: "Hildryn Neuroptics Blueprint".into(),
+                rarity: "Uncommon".into(),
+                chance: 38.72,
+            }],
         };
         db.replace_drop_data(&data).await?;
         db.replace_drop_data(&data).await?; // replacing again must not duplicate
@@ -742,6 +900,31 @@ mod tests {
         let void = db.planet_missions("Void").await?;
         assert_eq!(void.len(), 1);
         assert_eq!(void[0].rewards[0].item, "Axi A6 Relic");
+
+        let dropped = db.dropped_items().await?;
+        for item in ["axi a6 relic", "500 endo", "hildryn neuroptics blueprint"] {
+            assert!(dropped.contains(item), "{item} is listed");
+        }
+        let wanted = [
+            "hildryn neuroptics blueprint".to_owned(),
+            "500 endo".to_owned(),
+        ];
+        let rows = db.drop_rows(&wanted).await?;
+        let sources: Vec<&DropSource> = rows.iter().map(|r| &r.source).collect();
+        assert_eq!(
+            sources,
+            [
+                &DropSource::Bounty {
+                    bounty: "Level 50 - 55 Zariman Bounty".into(),
+                    rotation: Some("C".into()),
+                    stage: Some("Final stage".into()),
+                },
+                &DropSource::Enemy {
+                    enemy: "Exploiter Orb".into()
+                },
+            ],
+            "one row each, the bounty level's double space tidied"
+        );
         Ok(())
     }
 

@@ -10,6 +10,10 @@
 //! Versions before 0.4 kept every preference in one row, `preferences`, holding the
 //! whole struct as JSON. [`from_rows`] still reads that row, so the first save after an
 //! update splits it into one row per option (see `RelicService::preferences`).
+//!
+//! Versions before 0.4.2 had custom colors only for the two highlights, as an
+//! "automatic" switch and a color each (`resurgence_color_auto`, `resurgence_color`).
+//! [`from_rows`] moves those into `colors.resurgence` and `colors.prime_legends`.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +24,25 @@ use crate::models::Preferences;
 /// The key of the single row older versions saved everything in.
 pub const OLD_SINGLE_ROW_KEY: &str = "preferences";
 
+/// The two highlight colors before 0.4.2: (its "automatic" option, its color option,
+/// its option in `colors` now).
+const OLD_COLOR_OPTIONS: [(&str, &str, &str); 2] = [
+    ("resurgence_color_auto", "resurgence_color", "resurgence"),
+    (
+        "prime_legends_color_auto",
+        "prime_legends_color",
+        "prime_legends",
+    ),
+];
+
+/// Rows older versions wrote that are read once, then deleted.
+pub fn obsolete_row_keys() -> impl Iterator<Item = &'static str> {
+    let old_colors = OLD_COLOR_OPTIONS
+        .iter()
+        .flat_map(|&(auto, color, _)| [auto, color]);
+    std::iter::once(OLD_SINGLE_ROW_KEY).chain(old_colors)
+}
+
 /// The rows for `prefs`: option key → JSON value, one for every option.
 pub fn to_rows(prefs: &Preferences) -> BTreeMap<String, String> {
     flatten(prefs)
@@ -28,10 +51,10 @@ pub fn to_rows(prefs: &Preferences) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Whether `rows` are missing an option (or are still the old single row), so they
-/// need writing out in full.
+/// Whether `rows` are missing an option (or still have rows an older version wrote), so
+/// they need writing out in full.
 pub fn needs_rewrite(rows: &BTreeMap<String, String>) -> bool {
-    rows.contains_key(OLD_SINGLE_ROW_KEY)
+    obsolete_row_keys().any(|key| rows.contains_key(key))
         || flatten(&Preferences::default())
             .keys()
             .any(|key| !rows.contains_key(key))
@@ -44,7 +67,11 @@ pub fn from_rows(rows: &BTreeMap<String, String>) -> Preferences {
     // options that were renamed.
     let mut object = rows
         .get(OLD_SINGLE_ROW_KEY)
-        .and_then(|json| serde_json::from_str::<Preferences>(json).ok())
+        .and_then(|json| serde_json::from_str::<Map<String, Value>>(json).ok())
+        .and_then(|mut old| {
+            move_old_colors(&mut old);
+            serde_json::from_value::<Preferences>(Value::Object(old)).ok()
+        })
         .map(|old| unflatten(flatten(&old)))
         .unwrap_or_default();
 
@@ -64,7 +91,30 @@ pub fn from_rows(rows: &BTreeMap<String, String>) -> Preferences {
             tracing::warn!("preference {key} has an unexpected value, using its default");
         }
     }
+    move_old_colors(&mut object);
     serde_json::from_value(Value::Object(object)).unwrap_or_default()
+}
+
+/// Move the old highlight color options (see [`OLD_COLOR_OPTIONS`]) into `colors`. A
+/// color counts only if its "automatic" option was off, and never replaces one already
+/// in `colors`.
+fn move_old_colors(object: &mut Map<String, Value>) {
+    for (auto_key, color_key, new_key) in OLD_COLOR_OPTIONS {
+        let auto = object.remove(auto_key);
+        let color = object.remove(color_key);
+        let custom = match (auto, color) {
+            (Some(Value::Bool(false)), Some(Value::String(color))) => color,
+            _ => continue,
+        };
+        let new_option = format!("colors.{new_key}");
+        let already_set = object
+            .get("colors")
+            .and_then(|colors| colors.get(new_key))
+            .is_some_and(|value| !value.is_null());
+        if !already_set {
+            insert(object, &new_option, Value::String(custom));
+        }
+    }
 }
 
 /// `prefs` as option key → value, with groups (JSON objects) spread out as
@@ -121,7 +171,7 @@ fn insert(object: &mut Map<String, Value>, key: &str, value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{ListOrder, Refinement};
+    use crate::models::{ArsenalKind, ListOrder, Refinement};
 
     fn rows(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
@@ -145,8 +195,13 @@ mod tests {
         };
         prefs.chances.refinement = Refinement::Radiant;
         prefs.mission_types.insert("Survival".to_owned());
+        prefs
+            .last_opened
+            .set(ArsenalKind::Warframe, "Kullervo Prime");
         let saved = to_rows(&prefs);
         assert_eq!(saved.len(), defaults.len());
+        assert_eq!(saved["last_opened.warframe"], "\"Kullervo Prime\"");
+        assert_eq!(saved["last_opened.melee"], "null");
         assert_eq!(saved["chances.refinement"], "\"Radiant\"");
         assert_eq!(saved["light_mode"], "true");
         assert_eq!(saved["mission_types"], "[\"Survival\"]");
@@ -175,6 +230,48 @@ mod tests {
         assert!(!prefs.check_for_updates_at_startup);
         assert_eq!(prefs.chances.squad_size, 2);
         assert_eq!(prefs.chances.refinement, Refinement::Intact);
+    }
+
+    #[test]
+    fn old_highlight_colors_move_into_colors() {
+        // 0.4.0 and 0.4.1 rows: a custom Prime Resurgence color, an automatic Prime
+        // Legends one (its leftover color doesn't count).
+        let saved = rows(&[
+            ("resurgence_color_auto", "false"),
+            ("resurgence_color", "\"#AA5500\""),
+            ("prime_legends_color_auto", "true"),
+            ("prime_legends_color", "\"#123456\""),
+        ]);
+        let prefs = from_rows(&saved);
+        assert_eq!(prefs.colors.resurgence.as_deref(), Some("#AA5500"));
+        assert_eq!(prefs.colors.prime_legends, None);
+        assert!(needs_rewrite(
+            &to_rows(&prefs).into_iter().chain(saved).collect()
+        ));
+        assert!(!to_rows(&prefs).contains_key("resurgence_color"));
+
+        // The single row from before 0.4.
+        let old = rows(&[(
+            OLD_SINGLE_ROW_KEY,
+            r##"{"prime_legends_color_auto":false,"prime_legends_color":"#00AA88"}"##,
+        )]);
+        assert_eq!(
+            from_rows(&old).colors.prime_legends.as_deref(),
+            Some("#00AA88")
+        );
+    }
+
+    #[test]
+    fn a_color_already_in_colors_wins() {
+        let saved = rows(&[
+            ("colors.resurgence", "\"#FFFFFF\""),
+            ("resurgence_color_auto", "false"),
+            ("resurgence_color", "\"#AA5500\""),
+        ]);
+        assert_eq!(
+            from_rows(&saved).colors.resurgence.as_deref(),
+            Some("#FFFFFF")
+        );
     }
 
     #[test]

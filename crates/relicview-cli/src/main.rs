@@ -8,9 +8,10 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use relicview_core::args::ConfigArgs;
 use relicview_core::numbers::with_thousands_separators;
 use relicview_core::{
-    AppDirs, ChanceSettings, DarkSectorMission, DropEntry, EnemyLevels, FarmOption, MissionOption,
-    PartRecipe, PlanetMission, PrimeKind, PrimePlan, PrimeSummary, Refinement, RefreshOutcome,
-    RelicDetail, RelicService, ResourceDetail, ResourceMission, ResourceSpot, Source, logging,
+    AppDirs, ArsenalKind, ArsenalPlan, ChanceSettings, DarkSectorMission, DropEntry, DropSource,
+    EnemyLevels, FarmOption, MissionOption, NonPrimeSummary, PartDrop, PartPlan, PartRecipe,
+    PlanetMission, PrimeSummary, Refinement, RefreshOutcome, RelicDetail, RelicService,
+    ResourceDetail, ResourceMission, ResourceSpot, Source, logging,
 };
 
 #[derive(Debug, Parser)]
@@ -49,16 +50,18 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// List Prime warframes found in the relic tables (vaulted ones marked).
+    /// List warframes: the Primes in the relic tables (vaulted ones marked), then the
+    /// rest.
     Warframes {
         /// Only warframes whose parts can all currently be farmed.
         #[arg(long)]
         farmable: bool,
     },
-    /// Show the relics for a warframe's parts and the best missions for them, e.g.
-    /// `warframe volt`.
+    /// Show where to get a warframe's parts (relics for a Prime) and what building them
+    /// takes, e.g. `warframe "volt prime"` or `warframe ash`.
     Warframe(PrimeArgs),
-    /// List Prime weapons found in the relic tables, by kind (vaulted ones marked).
+    /// List weapons by kind: the Primes in the relic tables (vaulted ones marked), then
+    /// the rest.
     Weapons {
         /// Only this kind of weapon.
         #[arg(long, value_enum)]
@@ -67,8 +70,8 @@ enum Command {
         #[arg(long)]
         farmable: bool,
     },
-    /// Show the relics for a Prime weapon's parts and the best missions for them, e.g.
-    /// `weapon braton`.
+    /// Show where to get a weapon's parts (relics for a Prime) and what building them
+    /// takes, e.g. `weapon "braton prime"` or `weapon lex`.
     Weapon(PrimeArgs),
     /// List relics (vaulted ones marked).
     Relics {
@@ -137,11 +140,11 @@ enum WeaponKind {
 }
 
 impl WeaponKind {
-    fn prime_kind(self) -> PrimeKind {
+    fn prime_kind(self) -> ArsenalKind {
         match self {
-            WeaponKind::Primary => PrimeKind::Primary,
-            WeaponKind::Secondary => PrimeKind::Secondary,
-            WeaponKind::Melee => PrimeKind::Melee,
+            WeaponKind::Primary => ArsenalKind::Primary,
+            WeaponKind::Secondary => ArsenalKind::Secondary,
+            WeaponKind::Melee => ArsenalKind::Melee,
         }
     }
 }
@@ -211,21 +214,27 @@ async fn run() -> Result<()> {
         }
         Command::Warframes { farmable } => {
             let service = open_with_data(&cfg, &dirs).await?;
+            // The non-Primes come with the recipes.
+            refresh_recipes(&service).await;
+            let non_primes = service.non_prime_summaries().await?;
             let mut out = io::stdout().lock();
-            for w in service.prime_summaries().await? {
-                if w.kind == PrimeKind::Warframe && !(w.vaulted() && farmable) {
-                    print_summary(&mut out, &w)?;
-                }
-            }
+            let primes = service.prime_summaries().await?;
+            print_primes(&mut out, &primes, ArsenalKind::Warframe, farmable)?;
+            print_non_primes(&mut out, &non_primes, ArsenalKind::Warframe, farmable)?;
         }
         Command::Weapons { kind, farmable } => {
             let service = open_with_data(&cfg, &dirs).await?;
             // Which Primes are weapons comes with the recipes.
             refresh_recipes(&service).await;
             let summaries = service.prime_summaries().await?;
+            let non_primes = service.non_prime_summaries().await?;
             let kinds = match kind {
                 Some(kind) => vec![kind.prime_kind()],
-                None => vec![PrimeKind::Primary, PrimeKind::Secondary, PrimeKind::Melee],
+                None => vec![
+                    ArsenalKind::Primary,
+                    ArsenalKind::Secondary,
+                    ArsenalKind::Melee,
+                ],
             };
             let mut out = io::stdout().lock();
             for (n, kind) in kinds.iter().enumerate() {
@@ -233,24 +242,22 @@ async fn run() -> Result<()> {
                     let blank_line = if n == 0 { "" } else { "\n" };
                     writeln!(out, "{blank_line}== {}", kind_heading(*kind))?;
                 }
-                for w in summaries.iter().filter(|w| w.kind == *kind) {
-                    if !(w.vaulted() && farmable) {
-                        print_summary(&mut out, w)?;
-                    }
-                }
+                print_primes(&mut out, &summaries, *kind, farmable)?;
+                print_non_primes(&mut out, &non_primes, *kind, farmable)?;
             }
         }
         Command::Warframe(args) => {
             let service = open_with_data(&cfg, &dirs).await?;
-            let is_warframe = |kind: PrimeKind| kind == PrimeKind::Warframe;
-            let warframe = resolve_prime(&service, &args.name, is_warframe, "warframes").await?;
+            let is_warframe = |kind: ArsenalKind| kind == ArsenalKind::Warframe;
+            refresh_recipes(&service).await;
+            let warframe = resolve_item(&service, &args.name, is_warframe, "warframes").await?;
             show_plan(&service, &warframe, &args).await?;
         }
         Command::Weapon(args) => {
             let service = open_with_data(&cfg, &dirs).await?;
             refresh_recipes(&service).await;
-            let is_weapon = |kind: PrimeKind| kind != PrimeKind::Warframe;
-            let weapon = resolve_prime(&service, &args.name, is_weapon, "weapons").await?;
+            let is_weapon = |kind: ArsenalKind| kind != ArsenalKind::Warframe;
+            let weapon = resolve_item(&service, &args.name, is_weapon, "weapons").await?;
             show_plan(&service, &weapon, &args).await?;
         }
         Command::Relics { farmable } => {
@@ -460,35 +467,97 @@ fn print_summary(out: &mut impl Write, w: &PrimeSummary) -> io::Result<()> {
     writeln!(out, "{}{tag}", w.name)
 }
 
-fn kind_heading(kind: PrimeKind) -> &'static str {
+/// The Primes of `kind` under a heading, leaving out vaulted ones if `farmable`.
+fn print_primes(
+    out: &mut impl Write,
+    primes: &[PrimeSummary],
+    kind: ArsenalKind,
+    farmable: bool,
+) -> io::Result<()> {
+    let mut shown = primes
+        .iter()
+        .filter(|w| w.kind == kind && !(w.vaulted() && farmable))
+        .peekable();
+    if shown.peek().is_some() {
+        writeln!(out, "-- Prime")?;
+    }
+    for w in shown {
+        print_summary(out, w)?;
+    }
+    Ok(())
+}
+
+/// The non-Primes of `kind`: those whose parts are in the drop tables, then the rest
+/// (unless `farmable`), each under a heading.
+fn print_non_primes(
+    out: &mut impl Write,
+    non_primes: &[NonPrimeSummary],
+    kind: ArsenalKind,
+    farmable: bool,
+) -> io::Result<()> {
+    let of_kind = || non_primes.iter().filter(move |n| n.kind == kind);
+    let groups = [
+        ("-- Non-Prime", true),
+        (
+            "-- No drop data yet (the Market, quests, the Clan Dojo, vendors, ...)",
+            false,
+        ),
+    ];
+    for (heading, has_drops) in groups {
+        if farmable && !has_drops {
+            continue;
+        }
+        let mut group = of_kind().filter(|n| n.has_drops == has_drops).peekable();
+        if group.peek().is_some() {
+            writeln!(out, "{heading}")?;
+        }
+        for n in group {
+            writeln!(out, "{}", n.name)?;
+        }
+    }
+    Ok(())
+}
+
+fn kind_heading(kind: ArsenalKind) -> &'static str {
     match kind {
-        PrimeKind::Warframe => "Warframes",
-        PrimeKind::Primary => "Primary",
-        PrimeKind::Secondary => "Secondary",
-        PrimeKind::Melee => "Melee",
+        ArsenalKind::Warframe => "Warframes",
+        ArsenalKind::Primary => "Primary",
+        ArsenalKind::Secondary => "Secondary",
+        ArsenalKind::Melee => "Melee",
     }
 }
 
-/// Find a Prime by name, ignoring case and " Prime" ("volt" -> "Volt Prime"), among the
-/// kinds `wanted_kind` accepts. `list_command` is the command that lists them, for the
+/// Find a warframe or weapon by name, ignoring case, among the kinds `wanted_kind`
+/// accepts. A name nothing is called exactly can leave out " Prime" ("kullervo" ->
+/// "Kullervo Prime" before there was a non-Prime Kullervo in the lists; "volt" is Volt
+/// and "volt prime" Volt Prime). `list_command` is the command that lists them, for the
 /// error message.
-async fn resolve_prime(
+async fn resolve_item(
     service: &RelicService,
     name: &str,
-    wanted_kind: impl Fn(PrimeKind) -> bool,
+    wanted_kind: impl Fn(ArsenalKind) -> bool,
     list_command: &str,
 ) -> Result<String> {
     let wanted = name.trim().to_lowercase();
-    let wanted = wanted.strip_suffix(" prime").unwrap_or(&wanted).to_owned();
-    service
-        .primes()
-        .await?
-        .into_iter()
+    let primes = service.primes().await?;
+    let non_primes = service.non_prime_summaries().await?;
+    let candidates: Vec<&String> = primes
+        .iter()
+        .map(|(prime, kind)| (prime, *kind))
+        .chain(non_primes.iter().map(|n| (&n.name, n.kind)))
         .filter(|(_, kind)| wanted_kind(*kind))
-        .map(|(prime, _)| prime)
-        .find(|p| p.to_lowercase().strip_suffix(" prime") == Some(wanted.as_str()))
+        .map(|(name, _)| name)
+        .collect();
+    let exact = candidates.iter().find(|c| c.to_lowercase() == wanted);
+    let without_prime = || {
+        let with_prime = format!("{wanted} prime");
+        candidates.iter().find(|c| c.to_lowercase() == with_prime)
+    };
+    exact
+        .or_else(without_prime)
+        .map(|found| found.to_string())
         .ok_or_else(|| {
-            anyhow::anyhow!("no Prime named `{name}`; see `relicview-cli {list_command}`")
+            anyhow::anyhow!("nothing named `{name}`; see `relicview-cli {list_command}`")
         })
 }
 
@@ -496,7 +565,7 @@ async fn resolve_prime(
 async fn show_plan(service: &RelicService, prime: &str, args: &PrimeArgs) -> Result<()> {
     let chances = chance_settings(service, args.players, args.refinement).await?;
     refresh_recipes(service).await;
-    let plan = service.prime_plan(prime, Some(chances)).await?;
+    let plan = service.arsenal_plan(prime, Some(chances)).await?;
     let mut out = io::stdout().lock();
     if args.json {
         serde_json::to_writer_pretty(&mut out, &plan)?;
@@ -702,14 +771,16 @@ fn squad_note(players: u8) -> String {
     }
 }
 
-fn print_plan(out: &mut impl Write, plan: &PrimePlan) -> io::Result<()> {
+fn print_plan(out: &mut impl Write, plan: &ArsenalPlan) -> io::Result<()> {
     writeln!(out, "{}", plan.name)?;
-    writeln!(
-        out,
-        "{}, at {}",
-        squad_note(plan.chances.players()),
-        plan.chances.refinement.name().to_lowercase()
-    )?;
+    if plan.from_relics {
+        writeln!(
+            out,
+            "{}, at {}",
+            squad_note(plan.chances.players()),
+            plan.chances.refinement.name().to_lowercase()
+        )?;
+    }
     writeln!(
         out,
         "preferred mission types: {}",
@@ -723,11 +794,21 @@ fn print_plan(out: &mut impl Write, plan: &PrimePlan) -> io::Result<()> {
         writeln!(out, "\n== All parts")?;
         print_recipe(out, total)?;
     }
+    if plan.parts.is_empty() {
+        writeln!(out, "\n{}", no_recipe_note(plan))?;
+    }
     for part in &plan.parts {
         if part.needed > 1 {
             writeln!(out, "\n== {} (needs {})", part.part, part.needed)?;
         } else {
             writeln!(out, "\n== {}", part.part)?;
+        }
+        if !plan.from_relics {
+            print_part_drops(out, plan, part)?;
+            if let Some(recipe) = &part.recipe {
+                print_recipe(out, recipe)?;
+            }
+            continue;
         }
         match &part.ideal {
             Some(f) => writeln!(out, "  ideal:     {}", describe_farm(f))?,
@@ -763,6 +844,82 @@ fn print_plan(out: &mut impl Write, plan: &PrimePlan) -> io::Result<()> {
     Ok(())
 }
 
+/// Shown for an item DE's export has no recipe for.
+fn no_recipe_note(plan: &ArsenalPlan) -> String {
+    format!(
+        "DE's game data has no recipe for {}, so it has no parts to farm: it's bought or \
+         earned whole (from the Market, a quest or a vendor, for example).",
+        plan.name
+    )
+}
+
+/// Where a non-Prime's part drops: the best place, the best among the preferred mission
+/// types, and every place.
+fn print_part_drops(out: &mut impl Write, plan: &ArsenalPlan, part: &PartPlan) -> io::Result<()> {
+    if part.drops.is_empty() {
+        return writeln!(out, "  (not in the drop tables)");
+    }
+    if let Some(d) = &part.best_drop {
+        writeln!(out, "  best:      {}", describe_drop(d))?;
+    }
+    match &part.preferred_drop {
+        Some(d) => writeln!(out, "  preferred: {}", describe_drop(d))?,
+        None if plan.preferred_types.is_empty() => {
+            writeln!(out, "  preferred: (no preferences set)")?
+        }
+        None => writeln!(out, "  preferred: (no mission of a preferred type)")?,
+    }
+    for d in &part.drops {
+        writeln!(out, "  {:>6.2}%  {}", d.chance, describe_source(&d.source))?;
+    }
+    Ok(())
+}
+
+/// e.g. "Tolstoj (Mercury) Assassination: 22.56% per reward".
+fn describe_drop(d: &PartDrop) -> String {
+    let per = match d.source {
+        DropSource::Enemy { .. } => "per kill",
+        _ => "per reward",
+    };
+    format!("{}: {:.2}% {per}", describe_source(&d.source), d.chance)
+}
+
+/// e.g. "Tolstoj (Mercury) Assassination" or "Level 30 - 40 Orb Vallis Bounty, rotation
+/// A, Stage 3".
+fn describe_source(source: &DropSource) -> String {
+    let rotation = |r: &Option<String>| {
+        r.as_deref()
+            .map(|r| format!(", rotation {r}"))
+            .unwrap_or_default()
+    };
+    match source {
+        DropSource::Mission {
+            planet,
+            node,
+            game_mode,
+            rotation: r,
+        } => format!("{node} ({planet}) {game_mode}{}", rotation(r)),
+        DropSource::Bounty {
+            bounty,
+            rotation: r,
+            stage,
+        } => {
+            let stage = stage
+                .as_deref()
+                .map(|s| format!(", {s}"))
+                .unwrap_or_default();
+            format!("{bounty}{}{stage}", rotation(r))
+        }
+        DropSource::Enemy { enemy } => format!("{enemy} (enemy)"),
+        DropSource::Key { key, rotation: r } => format!("{key} (key){}", rotation(r)),
+        DropSource::Special {
+            mission,
+            rotation: r,
+        } => format!("{mission}{}", rotation(r)),
+        DropSource::Sortie => "Sortie".to_owned(),
+    }
+}
+
 fn print_recipe(out: &mut impl Write, recipe: &PartRecipe) -> io::Result<()> {
     writeln!(
         out,
@@ -793,11 +950,16 @@ fn print_recipe(out: &mut impl Write, recipe: &PartRecipe) -> io::Result<()> {
             )?;
         }
     }
-    for prime in &recipe.other_primes {
+    for item in &recipe.other_items {
+        let built_from = if item.from_relics {
+            "its own relics"
+        } else {
+            "its own blueprint"
+        };
         writeln!(
             out,
-            "    {} {} (built from its own relics, see `relicview-cli weapon`)",
-            prime.count, prime.name
+            "    {} {} (built from {built_from}, see `relicview-cli weapon`)",
+            item.count, item.name
         )?;
     }
     Ok(())

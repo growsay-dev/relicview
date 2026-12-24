@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 use eframe::egui::{self, RichText};
 use relicview_core::rotations::{self, ModeRules, Rotations};
 
+use crate::ui::theme::{self, ColorRole};
+
 #[derive(Default)]
 pub struct RotationsPage {
     filter: String,
@@ -15,14 +17,19 @@ impl RotationsPage {
     /// `preferred` = the user's preferred mission types, marked on their sections.
     pub fn show(&mut self, ui: &mut egui::Ui, preferred: &BTreeSet<String>) {
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("Mission rotations");
+            ui.label(
+                RichText::new("Mission rotations")
+                    .size(theme::PAGE_TITLE_SIZE)
+                    .strong()
+                    .color(theme::color(ui, ColorRole::Heading)),
+            );
             ui.horizontal_wrapped(|ui| {
-                ui.label(
+                ui.weak(
                     "What you need to do in each mission type to get a reward from rotation \
                      A, B or C. Rules come from the",
                 );
                 ui.hyperlink_to("Warframe wiki", rotations::rewards_page());
-                ui.label("and may change with game updates.");
+                ui.weak("and may change with game updates.");
             });
             ui.add_space(4.0);
             ui.add(
@@ -43,7 +50,6 @@ impl RotationsPage {
                     {
                         any = true;
                         mode_section(ui, rules, preferred.contains(rules.mode));
-                        ui.add_space(6.0);
                     }
                     if !any {
                         ui.weak("No mission type matches the filter.");
@@ -54,12 +60,11 @@ impl RotationsPage {
 }
 
 fn mode_section(ui: &mut egui::Ui, rules: &ModeRules, preferred: bool) {
-    ui.group(|ui| {
-        ui.set_width(ui.available_width());
+    theme::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(rules.mode).size(17.0).strong());
+            ui.label(theme::card_title(ui, rules.mode));
             if preferred {
-                ui.weak("· preferred");
+                theme::badge(ui, "Preferred", theme::color(ui, ColorRole::Link));
             }
         });
         ui.label(rules.summary);
@@ -79,8 +84,10 @@ fn mode_section(ui: &mut egui::Ui, rules: &ModeRules, preferred: bool) {
                     ui.end_row();
                 }
                 Rotations::Aabc { .. } | Rotations::Fixed { .. } => {
-                    for r in ["A", "B", "C"] {
-                        ui.strong(format!("Rotation {r}"));
+                    // Bronze, silver and gold, like the rewards: C's are the rarest.
+                    for (r, rarity) in [("A", "Common"), ("B", "Uncommon"), ("C", "Rare")] {
+                        let color = theme::rarity(ui, rarity).unwrap_or(ui.visuals().text_color());
+                        ui.label(RichText::new(format!("Rotation {r}")).strong().color(color));
                         ui.label(capitalize(&rules.condition(Some(r)).unwrap_or_default()));
                         ui.end_row();
                     }

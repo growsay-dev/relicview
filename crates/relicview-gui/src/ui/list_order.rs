@@ -3,7 +3,7 @@
 use eframe::egui;
 use relicview_core::ListOrder;
 
-use super::theme::{self, Highlight};
+use super::theme::{self, ColorRole};
 
 /// Where a Prime or relic comes from. Decides its color, and its place when sorting
 /// by Source (see [`SourceGroup::position_when_sorting`]).
@@ -46,11 +46,21 @@ impl SourceGroup {
     }
 
     /// The color this group is shown in; `None` for the normal text color.
-    pub fn highlight(self) -> Option<Highlight> {
+    pub fn highlight(self) -> Option<ColorRole> {
         match self {
             SourceGroup::Standard | SourceGroup::Vaulted => None,
-            SourceGroup::PrimeLegends => Some(Highlight::PrimeLegends),
-            SourceGroup::PrimeResurgence => Some(Highlight::Resurgence),
+            SourceGroup::PrimeLegends => Some(ColorRole::PrimeLegends),
+            SourceGroup::PrimeResurgence => Some(ColorRole::Resurgence),
+        }
+    }
+
+    /// How to draw an entry's name in a list: like [`Self::styled_name`], but a selected
+    /// entry is left to the selection's own text color, which reads on its background.
+    pub fn list_name(self, ui: &egui::Ui, name: &str, selected: bool) -> egui::RichText {
+        if selected {
+            egui::RichText::new(name).strong()
+        } else {
+            self.styled_name(ui, name)
         }
     }
 
@@ -125,9 +135,11 @@ fn natural_key(name: &str) -> Vec<NamePiece> {
 }
 
 /// Draw "Sort [Name ▾]". `id` must differ between lists.
-pub fn sort_dropdown(ui: &mut egui::Ui, id: &str, order: &mut ListOrder) {
-    ui.horizontal(|ui| {
-        ui.label("Sort");
+/// The "Sort" dropdown, as one row of a [`dropdown_grid`]: its label, then the
+/// dropdown. `enabled` grays it out when the list it sorts isn't shown.
+pub fn sort_row(ui: &mut egui::Ui, id: &str, order: &mut ListOrder, enabled: bool) {
+    ui.add_enabled(enabled, egui::Label::new("Sort"));
+    ui.add_enabled_ui(enabled, |ui| {
         egui::ComboBox::from_id_salt(("list_order", id))
             .selected_text(order.label())
             .show_ui(ui, |ui| {
@@ -141,6 +153,16 @@ pub fn sort_dropdown(ui: &mut egui::Ui, id: &str, order: &mut ListOrder) {
                  standard, then vaulted, each alphabetical.",
             );
     });
+    ui.end_row();
+}
+
+/// A list's dropdowns, one per row, with their labels in a column so the dropdowns line
+/// up. `rows` adds the rows, e.g. with [`sort_row`].
+pub fn dropdown_grid(ui: &mut egui::Ui, id: &str, rows: impl FnOnce(&mut egui::Ui)) {
+    egui::Grid::new(("list_dropdowns", id))
+        .num_columns(2)
+        .spacing([8.0, 4.0])
+        .show(ui, rows);
 }
 
 #[cfg(test)]

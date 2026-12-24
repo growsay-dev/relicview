@@ -4,8 +4,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use relicview_core::rotations;
 use relicview_core::{
-    DarkSectorMission, EnemyLevels, FarmOption, MissionOption, PlanetMission, Refinement,
-    ResourceMission,
+    DarkSectorMission, DropSource, EnemyLevels, FarmOption, MissionOption, PartDrop, PlanetMission,
+    Refinement, ResourceMission,
 };
 
 /// What it takes to get this rotation's reward in this mission type, for tooltips.
@@ -104,6 +104,59 @@ fn place(node: &str, planet: &str, game_mode: &str, rotation: Option<&str>) -> S
         s.push_str(&format!(" · Rot. {r}"));
     }
     s
+}
+
+/// Where a non-Prime's part drops: "Tolstoj · Mercury · Assassination", "Level 30 - 40
+/// Orb Vallis Bounty · Rot. A · Final Stage", "Exploiter Orb", ...
+pub fn drop_source(source: &DropSource) -> String {
+    let with_rotation = |name: &str, rotation: &Option<String>| match rotation {
+        Some(r) => format!("{name} · Rot. {r}"),
+        None => name.to_owned(),
+    };
+    match source {
+        DropSource::Mission {
+            planet,
+            node,
+            game_mode,
+            rotation,
+        } => place(node, planet, game_mode, rotation.as_deref()),
+        DropSource::Bounty {
+            bounty,
+            rotation,
+            stage,
+        } => {
+            let bounty = with_rotation(bounty, rotation);
+            match stage {
+                Some(stage) => format!("{bounty} · {stage}"),
+                None => bounty,
+            }
+        }
+        DropSource::Enemy { enemy } => enemy.clone(),
+        DropSource::Key { key, rotation } => with_rotation(key, rotation),
+        DropSource::Special { mission, rotation } => with_rotation(mission, rotation),
+        DropSource::Sortie => "Sortie".to_owned(),
+    }
+}
+
+/// What kind of place a [`DropSource`] is: "Mission", "Bounty", "Enemy", ...
+pub fn drop_source_kind(source: &DropSource) -> &'static str {
+    match source {
+        DropSource::Mission { .. } => "Mission",
+        DropSource::Bounty { .. } => "Bounty",
+        DropSource::Enemy { .. } => "Enemy",
+        DropSource::Key { .. } => "Key mission",
+        DropSource::Special { .. } => "Special mission",
+        DropSource::Sortie => "Sortie",
+    }
+}
+
+/// "22.56% per reward", or "38.72% per kill" for an enemy.
+pub fn drop_chance(drop: &PartDrop) -> String {
+    let per = match drop.source {
+        DropSource::Enemy { .. } => "per kill",
+        _ => "per reward",
+    };
+    format!("{} {per}", percent(drop.chance))
 }
 
 /// A count with thousands separators: 15000 -> "15,000".

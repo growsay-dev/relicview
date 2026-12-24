@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::db::{RelicRewardRow, RelicSourceRow};
 use crate::models::{
-    FarmOption, MissionOption, PartPlan, Preferences, PrimeKind, PrimePlan, PrimeSummary,
+    ArsenalKind, ArsenalPlan, FarmOption, MissionOption, PartPlan, Preferences, PrimeSummary,
     Refinement, RelicDetail, RelicItem, RelicOption, RelicSummary,
 };
 use crate::squad::chance_for_squad;
@@ -93,7 +93,7 @@ pub const PRIME_LEGENDS_PLANET: &str = "Perita";
 /// - `vaulted_relics` holds relics no current mission drops.
 /// - `prime_legends_relics` holds relics that drop on [`PRIME_LEGENDS_PLANET`].
 pub fn prime_summaries(
-    primes: &BTreeMap<String, PrimeKind>,
+    primes: &BTreeMap<String, ArsenalKind>,
     rows: &[RelicRewardRow],
     vaulted_relics: &HashSet<String>,
     prime_legends_relics: &HashSet<String>,
@@ -268,11 +268,11 @@ fn best_farm(
 
 pub fn build(
     prime: &str,
-    kind: PrimeKind,
+    kind: ArsenalKind,
     relic_rows: &[RelicRewardRow],
     sources: &[RelicSourceRow],
     prefs: &Preferences,
-) -> PrimePlan {
+) -> ArsenalPlan {
     // relic name -> every mission that drops it
     let mut by_relic: BTreeMap<&str, Vec<MissionOption>> = BTreeMap::new();
     for s in sources {
@@ -336,15 +336,20 @@ pub fn build(
                 // The recipes say if it takes more than one; the service adds that.
                 needed: 1,
                 relics: options,
+                // Prime parts come from relics only.
+                drops: Vec::new(),
+                best_drop: None,
+                preferred_drop: None,
                 recipe: None, // added by the service, which has the recipes
             })
         })
         .collect();
     parts.sort_by(|a, b| part_order_key(&a.part).cmp(&part_order_key(&b.part)));
 
-    PrimePlan {
+    ArsenalPlan {
         name: prime.to_owned(),
         kind,
+        from_relics: true,
         parts,
         // Added with the recipes, by the service.
         total_recipe: None,
@@ -459,7 +464,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let plan = build("Volt Prime", PrimeKind::Warframe, &rows, &sources, &prefs);
+        let plan = build("Volt Prime", ArsenalKind::Warframe, &rows, &sources, &prefs);
 
         let parts: Vec<_> = plan.parts.iter().map(|p| p.part.as_str()).collect();
         assert_eq!(parts, ["Neuroptics Blueprint", "Systems Blueprint"]);
@@ -493,7 +498,13 @@ mod tests {
             },
             ..prefs.clone()
         };
-        let plan = build("Volt Prime", PrimeKind::Warframe, &rows, &sources, &radiant);
+        let plan = build(
+            "Volt Prime",
+            ArsenalKind::Warframe,
+            &rows,
+            &sources,
+            &radiant,
+        );
         let lith = &plan.parts[0].relics[0];
         assert_eq!((lith.relic.as_str(), lith.chance), ("Lith V1 Relic", 10.0));
         assert_eq!(plan.chances.refinement, Refinement::Radiant);
@@ -602,8 +613,8 @@ mod tests {
         ];
         let vaulted: HashSet<String> = ["Axi V2 Relic".to_string()].into();
         let names = BTreeMap::from([
-            ("Mag Prime".to_string(), PrimeKind::Warframe),
-            ("Volt Prime".to_string(), PrimeKind::Warframe),
+            ("Mag Prime".to_string(), ArsenalKind::Warframe),
+            ("Volt Prime".to_string(), ArsenalKind::Warframe),
         ]);
         let s = prime_summaries(&names, &rows, &vaulted, &HashSet::new());
         assert_eq!(
@@ -636,7 +647,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let plan = build("Volt Prime", PrimeKind::Warframe, &rows, &sources, &solo);
+        let plan = build("Volt Prime", ArsenalKind::Warframe, &rows, &sources, &solo);
         let p = &plan.parts[0];
         assert_eq!(p.ideal.as_ref().unwrap().mission.node, "Fast");
         assert!(p.preferred.is_none(), "no preferred types set");
@@ -689,8 +700,8 @@ mod tests {
         // Lith V1 drops on Perita; Axi M1 doesn't.
         let legends_relics: HashSet<String> = ["Lith V1 Relic".to_string()].into();
         let names = BTreeMap::from([
-            ("Mag Prime".to_string(), PrimeKind::Warframe),
-            ("Volt Prime".to_string(), PrimeKind::Warframe),
+            ("Mag Prime".to_string(), ArsenalKind::Warframe),
+            ("Volt Prime".to_string(), ArsenalKind::Warframe),
         ]);
         let s = prime_summaries(&names, &rows, &HashSet::new(), &legends_relics);
         assert!(!s[0].prime_legends, "Mag Prime's Systems aren't on Perita");

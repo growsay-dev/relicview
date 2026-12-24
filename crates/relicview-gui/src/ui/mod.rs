@@ -118,10 +118,10 @@ impl RelicViewApp {
 
         // Show whatever is already in the database right away, then check for new data.
         tasks.run(|s| async move { Event::DataInfo(s.data_info().await) });
-        tasks.run(|s| async move { Event::Preferences(s.preferences().await) });
+        tasks.run(|s| async move { Event::Preferences(s.preferences().await.map(Box::new)) });
         tasks.load_section_states();
         tasks.load_mission_types();
-        tasks.load_primes();
+        tasks.load_arsenal_lists();
         tasks.load_relics();
         tasks.load_resources();
         tasks.images.load_item_images();
@@ -152,10 +152,10 @@ impl RelicViewApp {
         }
         let mut arsenal = arsenal::ArsenalPage::new(launch.prime);
         arsenal.current_tab = match screenshot_page {
-            Some("primary") => relicview_core::PrimeKind::Primary,
-            Some("secondary") => relicview_core::PrimeKind::Secondary,
-            Some("melee") => relicview_core::PrimeKind::Melee,
-            _ => relicview_core::PrimeKind::Warframe,
+            Some("primary") => relicview_core::ArsenalKind::Primary,
+            Some("secondary") => relicview_core::ArsenalKind::Secondary,
+            Some("melee") => relicview_core::ArsenalKind::Melee,
+            _ => relicview_core::ArsenalKind::Warframe,
         };
         let game_state = game_state::GameStatePage::with_tab(
             screenshot_page.and_then(game_state::GameStateTab::from_screenshot_page),
@@ -201,10 +201,10 @@ impl RelicViewApp {
                     self.recipes_checked = true;
                     match r {
                         // The open plans and resource get the new recipes, and the
-                        // weapon tabs their weapons (which Primes are weapons comes with
-                        // the recipes).
+                        // Arsenal tabs their weapons and non-Primes (which Primes are
+                        // weapons, and which non-Primes there are, come with the recipes).
                         Ok(true) => {
-                            self.tasks.load_primes();
+                            self.tasks.load_arsenal_lists();
                             self.arsenal.reload(&self.tasks);
                             self.tasks.load_resources();
                             self.wiki.resources.reload(&self.tasks);
@@ -221,7 +221,7 @@ impl RelicViewApp {
                     if let Some(outcome) = self.ok(r) {
                         self.data.info = Some(outcome.info().clone());
                         if matches!(outcome, RefreshOutcome::Updated(_)) {
-                            self.tasks.load_primes();
+                            self.tasks.load_arsenal_lists();
                             self.tasks.load_relics();
                             self.tasks.load_mission_types();
                             self.arsenal.reload(&self.tasks);
@@ -231,9 +231,9 @@ impl RelicViewApp {
                         }
                     }
                 }
-                Event::Primes(r) => {
-                    if let Some(list) = self.ok(r) {
-                        self.arsenal.on_list(list, &self.tasks);
+                Event::ArsenalLists(r) => {
+                    if let Some(lists) = self.ok(r) {
+                        self.arsenal.on_lists(lists, &self.tasks);
                     }
                 }
                 Event::Plan { prime, result } => self.arsenal.on_plan(prime, result),
@@ -256,9 +256,11 @@ impl RelicViewApp {
                         self.arsenal.list_settings = ListSettings {
                             hide_vaulted: p.hide_vaulted_primes,
                             order: p.prime_list_order,
+                            shows: p.arsenal_list_shows,
                         };
                         self.relics.hide_vaulted = p.hide_vaulted_relics;
                         self.relics.order = p.relic_list_order;
+                        self.arsenal.set_last_opened(&p.last_opened);
                         self.saved_plan_inputs = PlanInputs::from_preferences(&p);
                         let first_load = !self.prefs_loaded;
                         // Screenshot runs drive the app by script: no surprise restarts.
@@ -269,7 +271,7 @@ impl RelicViewApp {
                             };
                             self.updates.check(&self.tasks, trigger);
                         }
-                        self.prefs = p;
+                        self.prefs = *p;
                         self.prefs_loaded = true;
                         self.settings.on_preferences_loaded();
                     }
@@ -490,20 +492,26 @@ impl RelicViewApp {
         }
     }
 
-    /// The lists own their "Hide vaulted" checkboxes and "Sort" dropdowns; save them
-    /// when they change.
+    /// The lists own their "Hide vaulted" checkboxes and "Sort" and "Show" dropdowns, and the
+    /// Arsenal tabs what's open on each; save them when they change.
     fn sync_page_preferences(&mut self) {
         let arsenal = self.arsenal.list_settings;
         let relics = &self.relics;
         let changed = arsenal.hide_vaulted != self.prefs.hide_vaulted_primes
             || relics.hide_vaulted != self.prefs.hide_vaulted_relics
             || arsenal.order != self.prefs.prime_list_order
+            || arsenal.shows != self.prefs.arsenal_list_shows
             || relics.order != self.prefs.relic_list_order;
         if changed {
             self.prefs.hide_vaulted_primes = arsenal.hide_vaulted;
             self.prefs.hide_vaulted_relics = relics.hide_vaulted;
             self.prefs.prime_list_order = arsenal.order;
+            self.prefs.arsenal_list_shows = arsenal.shows;
             self.prefs.relic_list_order = relics.order;
+            self.save_preferences();
+        }
+        if let Some(last_opened) = self.arsenal.take_last_opened_change() {
+            self.prefs.last_opened = last_opened;
             self.save_preferences();
         }
     }
@@ -516,8 +524,7 @@ impl RelicViewApp {
         let width = nav::COLLAPSED_WIDTH + (nav::EXPANDED_WIDTH - nav::COLLAPSED_WIDTH) * t;
         // No horizontal padding: the sidebar lays out its rows edge to edge so the icons
         // stay centered in the collapsed width.
-        let frame =
-            egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(0, 4));
+        let frame = theme::bar_frame(ui, egui::Margin::symmetric(0, 4));
         let action = egui::Panel::left("nav")
             .resizable(false)
             .exact_size(width)
@@ -607,7 +614,10 @@ impl eframe::App for RelicViewApp {
 
         self.history_shortcuts(ui);
         self.sidebar(ui);
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        let status_frame = theme::bar_frame(ui, egui::Margin::symmetric(10, 4));
+        egui::Panel::bottom("status")
+            .frame(status_frame)
+            .show(ui, |ui| self.status_bar(ui));
 
         // Pages with relic chances show "Refinement" and "Players" dropdowns that edit
         // these preferences.

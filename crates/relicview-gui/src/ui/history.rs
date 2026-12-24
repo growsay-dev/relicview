@@ -6,14 +6,14 @@
 
 use std::collections::VecDeque;
 
-use relicview_core::PrimeKind;
+use relicview_core::ArsenalKind;
 
 /// A place in the app that Back and Forward can return to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
     /// An Arsenal tab (Warframes, Primary, ...), with the Prime selected in it.
     Arsenal {
-        tab: PrimeKind,
+        tab: ArsenalKind,
         selected: Option<String>,
     },
     /// Relics, with the selected relic.
@@ -127,7 +127,7 @@ mod tests {
         Location::Relics(Some(name.to_owned()))
     }
 
-    fn arsenal(tab: PrimeKind, selected: Option<&str>) -> Location {
+    fn arsenal(tab: ArsenalKind, selected: Option<&str>) -> Location {
         Location::Arsenal {
             tab,
             selected: selected.map(str::to_owned),
@@ -137,18 +137,21 @@ mod tests {
     #[test]
     fn each_arsenal_tab_is_its_own_place() {
         let mut h = History::default();
-        h.observe(arsenal(PrimeKind::Warframe, Some("Volt Prime")), 50);
-        h.observe(arsenal(PrimeKind::Melee, None), 50);
+        h.observe(arsenal(ArsenalKind::Warframe, Some("Volt Prime")), 50);
+        h.observe(arsenal(ArsenalKind::Melee, None), 50);
         // Picking the tab's first weapon replaces the empty tab...
-        h.observe(arsenal(PrimeKind::Melee, Some("Bo Prime")), 50);
+        h.observe(arsenal(ArsenalKind::Melee, Some("Bo Prime")), 50);
         // ...but a different tab's empty list is not the same list.
-        h.observe(arsenal(PrimeKind::Primary, None), 50);
-        h.observe(arsenal(PrimeKind::Melee, Some("Fang Prime")), 50);
-        assert_eq!(h.back(), Some(arsenal(PrimeKind::Primary, None)));
-        assert_eq!(h.back(), Some(arsenal(PrimeKind::Melee, Some("Bo Prime"))));
+        h.observe(arsenal(ArsenalKind::Primary, None), 50);
+        h.observe(arsenal(ArsenalKind::Melee, Some("Fang Prime")), 50);
+        assert_eq!(h.back(), Some(arsenal(ArsenalKind::Primary, None)));
         assert_eq!(
             h.back(),
-            Some(arsenal(PrimeKind::Warframe, Some("Volt Prime")))
+            Some(arsenal(ArsenalKind::Melee, Some("Bo Prime")))
+        );
+        assert_eq!(
+            h.back(),
+            Some(arsenal(ArsenalKind::Warframe, Some("Volt Prime")))
         );
         assert!(!h.can_go_back());
     }

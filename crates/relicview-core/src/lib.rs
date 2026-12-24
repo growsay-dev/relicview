@@ -8,6 +8,7 @@ pub mod db;
 pub mod images;
 pub mod logging;
 pub mod models;
+pub mod non_primes;
 pub mod numbers;
 pub mod plan;
 pub mod preference_rows;
@@ -29,10 +30,11 @@ pub mod args;
 pub use config::{AppConfig, AppDirs};
 pub use images::ItemImages;
 pub use models::{
-    ChanceSettings, DEFAULT_HISTORY_SIZE, DarkSectorMission, DataInfo, DropEntry, EnemyDrop,
-    EnemyLevels, FarmOption, HISTORY_SIZES, ListOrder, MissionOption, PartPlan, PartRecipe,
-    PlanetMission, Preferences, PrimeCount, PrimeKind, PrimePlan, PrimeSummary, RecipeUse,
-    Refinement, RelicDetail, RelicItem, RelicOption, RelicSummary, ResourceDetail, ResourceMission,
+    ArsenalKind, ArsenalPlan, ArsenalShows, ChanceSettings, ColorChoices, DEFAULT_HISTORY_SIZE,
+    DarkSectorMission, DataInfo, DropEntry, DropSource, EnemyDrop, EnemyLevels, FarmOption,
+    HISTORY_SIZES, ItemCount, LastOpened, ListOrder, MissionOption, NonPrimeSummary, PartDrop,
+    PartPlan, PartRecipe, PlanetMission, Preferences, PrimeSummary, RecipeUse, Refinement,
+    RelicDetail, RelicItem, RelicOption, RelicSummary, ResourceDetail, ResourceMission,
     ResourceMissionDrop, ResourceNeed, ResourceSpot, ResourceSummary, StackChance,
 };
 pub use resurgence::Resurgence;

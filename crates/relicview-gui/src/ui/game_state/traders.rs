@@ -6,13 +6,18 @@ use jiff::Timestamp;
 use relicview_core::Resurgence;
 use relicview_core::worldstate::{SteelPathHonors, VoidTrader, WorldState};
 
-use super::{ends, section, section_with, when};
+use super::{ends, section, section_with, two_columns, when_text};
 use crate::ui::format;
 use crate::ui::images;
 use crate::ui::nav::Nav;
 use crate::ui::sections;
 use crate::ui::tasks::Tasks;
-use crate::ui::theme;
+use crate::ui::theme::{self, ColorRole};
+
+/// A price or cost, in the "Credits and prices" color.
+fn price(ui: &egui::Ui, text: String) -> RichText {
+    RichText::new(text).color(theme::color(ui, ColorRole::Credits))
+}
 
 const PORTRAIT_SIZE: f32 = 96.0;
 
@@ -31,33 +36,45 @@ pub(super) fn show(
     for trader in &state.void_traders {
         void_trader(ui, trader, now);
     }
+    two_columns(
+        ui,
+        |ui| daily_deals(ui, state, now),
+        |ui| {
+            if let Some(honors) = &state.steel_path {
+                steel_path(ui, honors, now);
+            }
+        },
+    );
+    nav
+}
+
+fn daily_deals(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
     if !state.daily_deals.is_empty() {
         section(ui, "Darvo's daily deal", |ui| {
             for deal in &state.daily_deals {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&deal.item);
-                    match (deal.sale_price, deal.original_price) {
-                        (Some(sale), Some(original)) => {
-                            ui.label(format!("{sale} platinum (was {original})"))
-                        }
-                        (Some(sale), None) => ui.label(format!("{sale} platinum")),
-                        _ => ui.label(""),
-                    };
+                    if let Some(sale) = deal.sale_price {
+                        ui.label(price(ui, format!("{sale} platinum")).strong());
+                    }
+                    if let Some(original) = deal.original_price {
+                        ui.weak(format!("(was {original})"));
+                    }
                     if let Some(discount) = deal.discount {
-                        ui.label(format!("{discount}% off"));
+                        theme::badge(
+                            ui,
+                            &format!("{discount}% off"),
+                            theme::color(ui, ColorRole::Good),
+                        );
                     }
                 });
                 if let (Some(sold), Some(total)) = (deal.sold, deal.total) {
                     ui.weak(format!("{sold} of {total} sold"));
                 }
-                ui.weak(ends(Some(deal.expiry), now));
+                ui.label(ends(ui, Some(deal.expiry), now));
             }
         });
     }
-    if let Some(honors) = &state.steel_path {
-        steel_path(ui, honors, now);
-    }
-    nav
 }
 
 fn resurgence_section(
@@ -68,26 +85,21 @@ fn resurgence_section(
 ) -> Option<Nav> {
     let gold = theme::resurgence(ui);
     let mut nav = None;
-    egui::Frame::group(ui.style())
+    theme::card_frame(ui)
         .stroke(egui::Stroke::new(1.5, gold))
+        .fill(theme::color(ui, ColorRole::Card).lerp_to_gamma(gold, 0.06))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new("Prime Resurgence")
-                    .heading()
-                    .size(18.0)
-                    .color(gold),
-            );
+            ui.label(theme::card_title(ui, "Prime Resurgence").color(gold));
             ui.add_space(4.0);
             let Some(r) = resurgence else {
                 ui.weak("No Prime Resurgence rotation is known right now.");
                 return;
             };
-            ui.label(format!(
-                "Varzia at {}. The rotation changes {}.",
-                r.location,
-                when(r.expiry, now)
-            ));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Varzia at {}.", r.location));
+                ui.label(when_text(ui, "The rotation changes ", r.expiry, now));
+            });
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 for prime in r.warframes.iter().chain(&r.weapons) {
@@ -105,23 +117,25 @@ fn resurgence_section(
                 }
             });
         });
-    ui.add_space(8.0);
+    ui.add_space(10.0);
     nav
 }
 
 fn void_trader(ui: &mut egui::Ui, trader: &VoidTrader, now: Timestamp) {
     let here = trader.arrives <= now && now < trader.leaves;
     let note = if here {
-        format!(
-            "At {} · leaves {}",
-            trader.location,
-            when(trader.leaves, now)
+        when_text(
+            ui,
+            &format!("At {} · leaves ", trader.location),
+            trader.leaves,
+            now,
         )
     } else {
-        format!(
-            "Arrives at {} {}",
-            trader.location,
-            when(trader.arrives, now)
+        when_text(
+            ui,
+            &format!("Arrives at {} ", trader.location),
+            trader.arrives,
+            now,
         )
     };
     section_with(ui, "Baro Ki'Teer", Some(note), |ui| {
@@ -136,16 +150,16 @@ fn void_trader(ui: &mut egui::Ui, trader: &VoidTrader, now: Timestamp) {
             .show(ui, |ui| {
                 for item in &trader.stock {
                     ui.label(&item.name);
-                    ui.label(
-                        item.ducats
-                            .map(|d| format!("{d} ducats"))
-                            .unwrap_or_default(),
-                    );
-                    ui.label(
-                        item.credits
-                            .map(|c| format!("{} credits", format::count(c)))
-                            .unwrap_or_default(),
-                    );
+                    let ducats = item
+                        .ducats
+                        .map(|d| format!("{d} ducats"))
+                        .unwrap_or_default();
+                    ui.label(price(ui, ducats));
+                    let credits = item
+                        .credits
+                        .map(|c| format!("{} credits", format::count(c)))
+                        .unwrap_or_default();
+                    ui.label(price(ui, credits));
                     ui.end_row();
                 }
             });
@@ -156,12 +170,16 @@ fn steel_path(ui: &mut egui::Ui, honors: &SteelPathHonors, now: Timestamp) {
     section(ui, "Teshin's Steel Path Honors", |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label("This week:");
-            ui.strong(&honors.reward);
+            ui.label(
+                RichText::new(&honors.reward)
+                    .strong()
+                    .color(theme::color(ui, ColorRole::Heading)),
+            );
             if let Some(cost) = honors.cost {
-                ui.label(format!("for {cost} Steel Essence"));
+                ui.label(price(ui, format!("for {cost} Steel Essence")));
             }
         });
-        ui.weak(format!("Changes {}", when(honors.expiry, now)));
+        ui.label(when_text(ui, "Changes ", honors.expiry, now));
         if !honors.rotation.is_empty() {
             ui.add_space(4.0);
             sections::expandable(ui, "The whole rotation", "teshin_rotation")

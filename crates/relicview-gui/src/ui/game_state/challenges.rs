@@ -1,21 +1,44 @@
 //! Challenges: Nightwave, the Circuit, Deep and Temporal Archimedea, Descendia, the 1999
 //! Calendar and Conclave, each in a section that opens and closes.
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Color32, RichText, WidgetText};
 use jiff::Timestamp;
-use relicview_core::worldstate::{Archimedea, Modifier, WorldState};
+use relicview_core::worldstate::{Archimedea, ChallengeKind, Modifier, WorldState};
 
-use super::{collapsible, collapsible_with, ends, when};
+use super::{collapsible, collapsible_with, ends, when_text};
+use crate::ui::theme::{self, ColorRole};
+
+/// The badge color for a challenge's kind: daily ones good, weekly ones like links, elite
+/// ones as a warning.
+fn kind_color(ui: &egui::Ui, kind: ChallengeKind) -> Color32 {
+    match kind {
+        ChallengeKind::Daily => theme::color(ui, ColorRole::Good),
+        ChallengeKind::Weekly => theme::color(ui, ColorRole::Link),
+        ChallengeKind::EliteWeekly => theme::color(ui, ColorRole::Warning),
+    }
+}
+
+/// "4,500 standing" in the good color, or nothing.
+fn standing_label(ui: &mut egui::Ui, standing: Option<String>) {
+    match standing {
+        Some(standing) => ui.label(
+            RichText::new(format!("{standing} standing"))
+                .strong()
+                .color(theme::color(ui, ColorRole::Good)),
+        ),
+        None => ui.label(""),
+    };
+}
 
 /// The width of a challenge's "title / description" cell.
 const CHALLENGE_WIDTH: f32 = 420.0;
 
 pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
     if let Some(nightwave) = &state.nightwave {
-        let note = nightwave
-            .expiry
-            .map(|e| format!("{} · ends {}", nightwave.season, when(e, now)))
-            .or_else(|| Some(nightwave.season.clone()));
+        let note: Option<WidgetText> = match nightwave.expiry {
+            Some(e) => Some(when_text(ui, &format!("{} · ends ", nightwave.season), e, now).into()),
+            None => Some(nightwave.season.clone().into()),
+        };
         collapsible_with(ui, "nightwave", "Nightwave", note, |ui| {
             let open: Vec<_> = nightwave
                 .challenges
@@ -28,18 +51,13 @@ pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
                 .striped(true)
                 .show(ui, |ui| {
                     for challenge in open {
-                        ui.weak(challenge.kind.label());
+                        theme::badge(ui, challenge.kind.label(), kind_color(ui, challenge.kind));
                         ui.vertical(|ui| {
                             ui.set_min_width(CHALLENGE_WIDTH);
                             ui.strong(&challenge.title);
-                            ui.label(&challenge.description);
+                            ui.weak(&challenge.description);
                         });
-                        ui.label(
-                            challenge
-                                .standing
-                                .map(|s| format!("{} standing", crate::ui::format::count(s)))
-                                .unwrap_or_default(),
-                        );
+                        standing_label(ui, challenge.standing.map(crate::ui::format::count));
                         ui.end_row();
                     }
                 });
@@ -53,14 +71,19 @@ pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
                 .num_columns(2)
                 .spacing([20.0, 6.0])
                 .show(ui, |ui| {
+                    let heading = theme::color(ui, ColorRole::Heading);
                     if !circuit.warframes.is_empty() {
                         ui.strong("Normal: Warframes");
-                        ui.label(circuit.warframes.join(", "));
+                        ui.label(RichText::new(circuit.warframes.join(", ")).color(heading));
                         ui.end_row();
                     }
                     if !circuit.weapons.is_empty() {
-                        ui.strong("Steel Path: Incarnon weapons");
-                        ui.label(circuit.weapons.join(", "));
+                        ui.label(
+                            RichText::new("Steel Path: Incarnon weapons")
+                                .strong()
+                                .color(theme::color(ui, ColorRole::Warning)),
+                        );
+                        ui.label(RichText::new(circuit.weapons.join(", ")).color(heading));
                         ui.end_row();
                     }
                 });
@@ -72,7 +95,7 @@ pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
     }
 
     if let Some(descendia) = &state.descendia {
-        let note = descendia.expiry.map(|e| ends(Some(e), now));
+        let note = descendia.expiry.map(|e| ends(ui, Some(e), now));
         collapsible_with(ui, "descendia", "Descendia", note, |ui| {
             egui::Grid::new("descendia")
                 .num_columns(2)
@@ -93,7 +116,7 @@ pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
             Some(season) => format!("1999 Calendar ({season})"),
             None => "1999 Calendar".to_owned(),
         };
-        let note = calendar.expiry.map(|e| ends(Some(e), now));
+        let note = calendar.expiry.map(|e| ends(ui, Some(e), now));
         collapsible_with(ui, "calendar_1999", &title, note, |ui| {
             for day in &calendar.days {
                 ui.horizontal_wrapped(|ui| {
@@ -128,18 +151,18 @@ pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
                 .striped(true)
                 .show(ui, |ui| {
                     for challenge in conclave {
-                        ui.weak(if challenge.daily { "Daily" } else { "Weekly" });
+                        let kind = if challenge.daily {
+                            ChallengeKind::Daily
+                        } else {
+                            ChallengeKind::Weekly
+                        };
+                        theme::badge(ui, kind.label(), kind_color(ui, kind));
                         ui.vertical(|ui| {
                             ui.set_min_width(CHALLENGE_WIDTH);
                             ui.strong(&challenge.title);
-                            ui.label(&challenge.description);
+                            ui.weak(&challenge.description);
                         });
-                        ui.label(
-                            challenge
-                                .standing
-                                .map(|s| format!("{s} standing"))
-                                .unwrap_or_default(),
-                        );
+                        standing_label(ui, challenge.standing.map(|s| s.to_string()));
                         ui.end_row();
                     }
                 });
@@ -148,37 +171,52 @@ pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
 }
 
 fn show_archimedea(ui: &mut egui::Ui, archimedea: &Archimedea, now: Timestamp) {
-    let note = archimedea.expiry.map(|e| ends(Some(e), now));
+    let note = archimedea.expiry.map(|e| ends(ui, Some(e), now));
     collapsible_with(ui, &archimedea.name, &archimedea.name, note, |ui| {
         for (i, mission) in archimedea.missions.iter().enumerate() {
             if i > 0 {
                 ui.add_space(6.0);
             }
-            let title = match &mission.faction {
-                Some(faction) => format!("{}. {} ({faction})", i + 1, mission.mission_type),
-                None => format!("{}. {}", i + 1, mission.mission_type),
-            };
-            ui.strong(title);
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(format!("{}. {}", i + 1, mission.mission_type));
+                if let Some(faction) = &mission.faction {
+                    let color = theme::faction(ui, faction).unwrap_or(ui.visuals().text_color());
+                    ui.label(RichText::new(faction).color(color));
+                }
+            });
             if let Some(deviation) = &mission.deviation {
-                modifier_line(ui, "Deviation", deviation);
+                let color = theme::color(ui, ColorRole::Heading);
+                modifier_line(ui, "Deviation", deviation, color);
             }
             for risk in &mission.risks {
-                modifier_line(ui, if risk.hard { "Risk (hard)" } else { "Risk" }, risk);
+                let (kind, role) = if risk.hard {
+                    ("Risk (hard)", ColorRole::Bad)
+                } else {
+                    ("Risk", ColorRole::Warning)
+                };
+                modifier_line(ui, kind, risk, theme::color(ui, role));
             }
         }
         if !archimedea.personal_modifiers.is_empty() {
             ui.add_space(6.0);
             ui.strong("For the whole run");
             for modifier in &archimedea.personal_modifiers {
-                modifier_line(ui, "Personal", modifier);
+                let color = theme::color(ui, ColorRole::Link);
+                modifier_line(ui, "Personal", modifier, color);
             }
         }
     });
 }
 
-/// "Deviation: Sporogenesis", with the description on hover.
-fn modifier_line(ui: &mut egui::Ui, kind: &str, modifier: &Modifier) {
-    let label = ui.label(format!("    {kind}: {}", modifier.name));
+/// "Deviation: Sporogenesis", the kind in `color`, with the description on hover.
+fn modifier_line(ui: &mut egui::Ui, kind: &str, modifier: &Modifier, color: Color32) {
+    let label = ui
+        .horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.label(RichText::new(format!("{kind}:")).color(color));
+            ui.label(&modifier.name)
+        })
+        .inner;
     if let Some(description) = &modifier.description {
         label.on_hover_text(description);
     }

@@ -12,6 +12,7 @@ use crate::ui::images;
 use crate::ui::nav::Nav;
 use crate::ui::sections;
 use crate::ui::tasks::Tasks;
+use crate::ui::theme::{self, ColorRole};
 
 /// Icon sizes, in points.
 const LIST_ICON_SIZE: f32 = 26.0;
@@ -172,7 +173,12 @@ impl ResourcesPage {
             images::show(ui, &tasks.images, icon.as_deref(), HEADING_ICON_SIZE);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    ui.heading(RichText::new(name).size(HEADING_TEXT_SIZE));
+                    ui.label(
+                        RichText::new(name)
+                            .size(HEADING_TEXT_SIZE)
+                            .strong()
+                            .color(theme::color(ui, ColorRole::Heading)),
+                    );
                     if self.loading {
                         ui.spinner();
                     }
@@ -193,15 +199,10 @@ impl ResourcesPage {
             .auto_shrink(false)
             .show(ui, |ui| {
                 where_to_farm_section(ui, d);
-                ui.add_space(8.0);
                 planets_section(ui, d);
-                ui.add_space(8.0);
                 nav = used_in_section(ui, d);
-                ui.add_space(8.0);
                 missions_section(ui, d);
-                ui.add_space(8.0);
                 enemies_section(ui, d);
-                ui.add_space(8.0);
                 ui.weak(
                     "Mission chances are per reward, enemy chances per kill. Which enemies \
                      appear in which missions isn't in the drop data, so the two can't be \
@@ -212,24 +213,22 @@ impl ResourcesPage {
     }
 }
 
-/// A boxed section with a large title, like the parts on an Arsenal page.
+/// A card with a large title, like the parts on an Arsenal page.
 fn section<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.group(|ui| {
-        ui.set_width(ui.available_width());
-        add_contents(ui)
-    })
-    .inner
+    theme::card(ui, add_contents)
 }
 
-fn section_title(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(SECTION_TITLE_SIZE).strong()
+fn section_title(ui: &egui::Ui, text: impl Into<String>) -> RichText {
+    RichText::new(text)
+        .size(SECTION_TITLE_SIZE)
+        .color(theme::color(ui, ColorRole::Heading))
 }
 
 /// The suggested place to farm it, as on Prime parts, and the same among the
 /// preferred mission types.
 fn where_to_farm_section(ui: &mut egui::Ui, d: &ResourceDetail) {
     section(ui, |ui| {
-        ui.label(section_title("Where to farm"));
+        ui.label(section_title(ui, "Where to farm"));
         let no_preferred = if d.preferred_types.is_empty() {
             "Set preferred mission types in Settings."
         } else {
@@ -262,7 +261,7 @@ fn where_to_farm_section(ui: &mut egui::Ui, d: &ResourceDetail) {
 
 fn planets_section(ui: &mut egui::Ui, d: &ResourceDetail) {
     section(ui, |ui| {
-        ui.label(section_title("Planets"));
+        ui.label(section_title(ui, "Planets"));
         match &d.planet_rarity {
             Some(rarity) => {
                 ui.label(format!(
@@ -334,7 +333,7 @@ fn dark_sectors_table(ui: &mut egui::Ui, d: &ResourceDetail) {
 /// Returns the Prime to open if one was clicked.
 fn used_in_section(ui: &mut egui::Ui, d: &ResourceDetail) -> Option<Nav> {
     section(ui, |ui| {
-        let title = section_title(format!("Used in ({})", d.used_in.len()));
+        let title = section_title(ui, format!("Used in ({})", d.used_in.len()));
         if d.used_in.is_empty() {
             ui.label(title);
             ui.weak("No Prime warframe or weapon part needs it.");
@@ -371,7 +370,7 @@ fn used_in_section(ui: &mut egui::Ui, d: &ResourceDetail) -> Option<Nav> {
 
 fn missions_section(ui: &mut egui::Ui, d: &ResourceDetail) {
     section(ui, |ui| {
-        let title = section_title(format!("Mission rewards ({})", d.missions.len()));
+        let title = section_title(ui, format!("Mission rewards ({})", d.missions.len()));
         if d.missions.is_empty() {
             ui.label(title);
             ui.weak("No mission reward is this resource.");
@@ -449,7 +448,7 @@ fn mission_row(ui: &mut egui::Ui, drop: &ResourceMissionDrop, preferred: bool) {
 
 fn enemies_section(ui: &mut egui::Ui, d: &ResourceDetail) {
     section(ui, |ui| {
-        let title = section_title(format!("Enemy drops ({})", d.enemies.len()));
+        let title = section_title(ui, format!("Enemy drops ({})", d.enemies.len()));
         if d.enemies.is_empty() {
             ui.label(title);
             ui.weak("No enemy is listed as dropping it.");

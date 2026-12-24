@@ -11,10 +11,11 @@ use crate::config::{AppConfig, AppDirs};
 use crate::db::Database;
 use crate::images::ItemImages;
 use crate::models::{
-    ChanceSettings, DataInfo, DropEntry, EnemyLevels, PartRecipe, PlanetMission, Preferences,
-    PrimeCount, PrimeKind, PrimePlan, PrimeSummary, RecipeUse, RelicDetail, RelicSummary,
-    ResourceDetail, ResourceSummary,
+    ArsenalKind, ArsenalPlan, ChanceSettings, DataInfo, DropEntry, EnemyLevels, ItemCount,
+    NonPrimeSummary, PartRecipe, PlanetMission, Preferences, PrimeSummary, RecipeUse, RelicDetail,
+    RelicSummary, ResourceDetail, ResourceSummary,
 };
+use crate::non_primes;
 use crate::plan;
 use crate::preference_rows;
 use crate::railjack::node_without_suffix;
@@ -39,7 +40,7 @@ const OLD_RESURGENCE_KEY: &str = "resurgence_raw";
 /// - 2: relic rarities are worked out from the chances (see [`crate::rarity`]).
 /// - 3: resources that enemies drop are imported too (see [`crate::resources`]).
 /// - 4: bounty reward tables are imported too (see [`crate::reward_boards`]).
-const IMPORT_VERSION: &str = "4";
+const IMPORT_VERSION: &str = "5";
 const IMPORT_VERSION_KEY: &str = "import_version";
 
 /// Cache key and lifetime of the crafting recipes ([`Recipes`]).
@@ -185,16 +186,16 @@ impl RelicService {
     /// melee weapons comes from the recipes (see [`Recipes::weapons`]), so until those are
     /// downloaded only warframes are listed. Sentinels, arch-guns and the like aren't
     /// listed.
-    pub async fn primes(&self) -> Result<BTreeMap<String, PrimeKind>> {
+    pub async fn primes(&self) -> Result<BTreeMap<String, ArsenalKind>> {
         let items = self.db.relic_items_like("% Prime %").await?;
         let mut primes = BTreeMap::new();
         for item in &items {
             if let Some(warframe) = plan::warframe_from_neuroptics(item) {
-                primes.insert(warframe, PrimeKind::Warframe);
+                primes.insert(warframe, ArsenalKind::Warframe);
             }
         }
         let recipes = self.cached_recipes().await?;
-        let weapon_kinds: HashMap<&str, PrimeKind> = recipes
+        let weapon_kinds: HashMap<&str, ArsenalKind> = recipes
             .iter()
             .flat_map(|r| &r.weapons)
             .map(|w| (w.name.as_str(), w.kind))
@@ -244,15 +245,15 @@ impl RelicService {
     /// ideal and preferred mission for each, and what building each part costs. `chances`
     /// overrides the saved squad size and refinement for this plan only; `None` uses the
     /// saved ones.
-    pub async fn prime_plan(
+    pub async fn arsenal_plan(
         &self,
         prime: &str,
         chances: Option<ChanceSettings>,
-    ) -> Result<PrimePlan> {
-        let Some(&kind) = self.primes().await?.get(prime) else {
-            anyhow::bail!("no Prime warframe or weapon named `{prime}`");
-        };
+    ) -> Result<ArsenalPlan> {
         let prefs = self.preferences_with_chances(chances).await?;
+        let Some(&kind) = self.primes().await?.get(prime) else {
+            return self.non_prime_plan(prime, &prefs).await;
+        };
         let items: Vec<String> = self
             .db
             .relic_items_like(&format!("{prime} %"))
@@ -270,15 +271,74 @@ impl RelicService {
         Ok(plan)
     }
 
+    /// Every warframe and weapon that relics don't hold parts of (see
+    /// [`crate::recipes::non_primes`]), by name, and whether any of its parts is in the
+    /// drop tables. Empty until the recipes are downloaded.
+    pub async fn non_prime_summaries(&self) -> Result<Vec<NonPrimeSummary>> {
+        let Some(recipes) = self.cached_recipes().await? else {
+            return Ok(Vec::new());
+        };
+        let dropped = self.db.dropped_items().await?;
+        let mut summaries: Vec<NonPrimeSummary> = recipes
+            .non_primes
+            .iter()
+            .map(|item| NonPrimeSummary {
+                has_drops: non_primes::has_drops(
+                    &non_primes::parts(&item.name, &recipes),
+                    &dropped,
+                ),
+                name: item.name.clone(),
+                kind: item.kind,
+            })
+            .collect();
+        summaries.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(summaries)
+    }
+
+    /// The plan for a non-Prime (see [`Self::non_prime_summaries`]): its parts, where
+    /// each drops, and what building them takes.
+    async fn non_prime_plan(&self, name: &str, prefs: &Preferences) -> Result<ArsenalPlan> {
+        let recipes = self.cached_recipes().await?;
+        let item = recipes
+            .as_ref()
+            .and_then(|r| r.non_primes.iter().find(|i| i.name == name));
+        let (Some(recipes), Some(item)) = (&recipes, item) else {
+            anyhow::bail!("no warframe or weapon named `{name}`");
+        };
+        let parts = non_primes::parts(name, recipes);
+        let names: Vec<String> = parts.iter().flat_map(non_primes::drop_names).collect();
+        let rows = self.db.drop_rows(&names).await?;
+        let preferred = |game_mode: &str| prefs.mission_types.contains(game_mode);
+        let mut plan = ArsenalPlan {
+            name: item.name.clone(),
+            kind: item.kind,
+            from_relics: false,
+            parts: parts
+                .iter()
+                .map(|part| non_primes::plan_part(part, &rows, &preferred))
+                .collect(),
+            total_recipe: None,
+            preferred_types: prefs.mission_types.iter().cloned().collect(),
+            chances: prefs.chances,
+        };
+        self.add_recipes(&mut plan, prefs).await?;
+        Ok(plan)
+    }
+
     // ---- Resources (the Wiki's Resources tab) ----
 
     /// Every resource RelicView knows about, by name, with how many Prime parts need it.
     pub async fn resources(&self) -> Result<Vec<ResourceSummary>> {
         let recipes = self.cached_recipes().await?;
         let names = self.resource_names(recipes.as_ref()).await?;
+        let primes = self.primes().await?;
         let mut used_in: HashMap<&str, usize> = HashMap::new();
         if let Some(recipes) = &recipes {
-            for recipe in recipes.blueprints.values() {
+            // Only Prime parts count; the recipes also hold the non-Primes'.
+            let prime_parts = recipes.blueprints.iter().filter(|(blueprint, _)| {
+                plan::prime_of_part(blueprint).is_some_and(|p| primes.contains_key(&p))
+            });
+            for (_, recipe) in prime_parts {
                 for ingredient in recipe.resource_ingredients() {
                     *used_in.entry(ingredient.name.as_str()).or_default() += 1;
                 }
@@ -409,19 +469,20 @@ impl RelicService {
     // ---- Crafting recipes ----
 
     /// Give each part of `plan` its recipe, with where to farm each resource, and how
-    /// many of it the Prime takes. Uses the recipes already downloaded (see
+    /// many of it the warframe or weapon takes. Uses the recipes already downloaded (see
     /// [`Self::refresh_recipes`]); without them, parts keep no recipe.
-    async fn add_recipes(&self, plan: &mut PrimePlan, prefs: &Preferences) -> Result<()> {
+    async fn add_recipes(&self, plan: &mut ArsenalPlan, prefs: &Preferences) -> Result<()> {
         let Some(recipes) = self.cached_recipes().await? else {
             return Ok(());
         };
-        // The Prime's own blueprint lists its parts: how many of each it takes (two
-        // Blades for Nami Skyla Prime), and other Primes it's built from (two Bronco
-        // Primes for Akbronco Prime).
+        // The item's own blueprint lists its parts: how many of each it takes (two
+        // Blades for Nami Skyla Prime), and other warframes or weapons it's built from
+        // (two Bronco Primes for Akbronco Prime).
+        let primes = self.primes().await?;
         let main_blueprint = format!("{} Blueprint", plan.name);
-        let mut other_primes = Vec::new();
+        let mut other_items = Vec::new();
         if let Some(main) = recipes.blueprints.get(&main_blueprint) {
-            for ingredient in main.ingredients.iter().filter(|i| i.from_relics) {
+            for ingredient in main.ingredients.iter().filter(|i| i.not_a_resource) {
                 // A warframe's blueprint lists "Volt Prime Neuroptics", the part built from
                 // the relic's "Volt Prime Neuroptics Blueprint".
                 let part = plan.parts.iter_mut().find(|p| {
@@ -430,9 +491,10 @@ impl RelicService {
                 match part {
                     Some(part) => part.needed = ingredient.count,
                     None if plan::part_label(&plan.name, &ingredient.name).is_none() => {
-                        other_primes.push(PrimeCount {
+                        other_items.push(ItemCount {
                             name: ingredient.name.clone(),
                             count: ingredient.count,
+                            from_relics: primes.contains_key(&ingredient.name),
                         });
                     }
                     None => {}
@@ -468,15 +530,15 @@ impl RelicService {
                 .into_iter()
                 .map(|i| crate::resources::farm(&i.name, i.count, &sources, &preferred))
                 .collect();
-            let other_primes = if part.item == main_blueprint {
-                other_primes.clone()
+            let other_items = if part.item == main_blueprint {
+                other_items.clone()
             } else {
                 Vec::new()
             };
             part.recipe = Some(PartRecipe {
                 credits: recipe.credits,
                 resources,
-                other_primes,
+                other_items,
             });
         }
         let part_recipes: Vec<&PartRecipe> = plan
@@ -558,8 +620,10 @@ impl RelicService {
             .map(|item| (item.unique_name.clone(), item.name.clone()))
             .collect();
 
+        let non_primes = crate::recipes::non_primes(&warframe_items, &weapon_items, &relic_items);
         let recipes_json = export.file(&index, "ExportRecipes_en.json").await?;
-        let mut recipes = Recipes::from_export(&recipes_json, &names, &relic_items, now)?;
+        let mut recipes =
+            Recipes::from_export(&recipes_json, &names, &relic_items, &non_primes, now)?;
         recipes.weapons = prime_weapons(&weapon_items, &relic_items);
 
         // Which of the names the Wiki might list are really resources, and their
@@ -605,7 +669,7 @@ impl RelicService {
     }
 
     /// Contents of a relic (e.g. "Axi A6 Relic") and where to farm it. `chances` works as
-    /// in [`Self::prime_plan`].
+    /// in [`Self::arsenal_plan`].
     pub async fn relic_detail(
         &self,
         relic: &str,
@@ -692,10 +756,11 @@ impl RelicService {
             .await?
             .and_then(|json| serde_json::from_str(&json).ok());
         let now = Timestamp::now();
-        // Lists saved before resource icons or weapon pictures were added lack them: get
-        // a new one.
+        // Lists saved by an older version lack something (resource icons, weapon or
+        // non-Prime pictures): get a new one.
         let fresh = cached.as_ref().is_some_and(|c| {
             now.duration_since(c.fetched) < ITEM_IMAGES_MAX_AGE
+                && c.format == crate::images::FORMAT
                 && !c.resources.is_empty()
                 && !c.weapons.is_empty()
         });
@@ -750,7 +815,7 @@ impl RelicService {
             .primes()
             .await?
             .into_iter()
-            .filter(|(_, kind)| *kind == PrimeKind::Warframe)
+            .filter(|(_, kind)| *kind == ArsenalKind::Warframe)
             .map(|(name, _)| name)
             .collect();
         let weapon_names: HashMap<String, String> = self
@@ -789,14 +854,14 @@ impl RelicService {
     pub async fn preferences(&self) -> Result<Preferences> {
         let rows = self.db.preference_rows().await?;
         let prefs = preference_rows::from_rows(&rows);
-        // A new install, an option added by an update, or the single row versions before
-        // 0.4 saved: write every option out as its own row.
+        // A new install, an option added by an update, or rows an older version wrote:
+        // write every option out as its own row, and delete the old rows.
         if preference_rows::needs_rewrite(&rows) {
             self.set_preferences(&prefs).await?;
-            if rows.contains_key(preference_rows::OLD_SINGLE_ROW_KEY) {
-                self.db
-                    .delete_preference_row(preference_rows::OLD_SINGLE_ROW_KEY)
-                    .await?;
+            for key in preference_rows::obsolete_row_keys() {
+                if rows.contains_key(key) {
+                    self.db.delete_preference_row(key).await?;
+                }
             }
         }
         Ok(prefs)

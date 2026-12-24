@@ -5,14 +5,15 @@
 //! A search box finds the bounties that can reward something: they are highlighted and
 //! opened, with the matching rewards marked.
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32, RichText, WidgetText};
 use jiff::Timestamp;
 use relicview_core::reward_boards::{BoardKind, RewardBoard, RewardTier};
 use relicview_core::worldstate::{Bounty, WorldState};
 
-use super::{none_now, section, section_with, when};
+use super::{none_now, section, section_with, when_text};
 use crate::ui::format;
 use crate::ui::sections;
+use crate::ui::theme::{self, ColorRole};
 
 /// The search, kept while the app runs.
 #[derive(Default)]
@@ -80,12 +81,11 @@ impl BountiesTab {
             });
         }
         for board in boards {
-            let mut note = String::new();
-            if let Some(place) = &board.place {
-                note.push_str(place);
-                note.push_str(" · ");
-            }
-            note.push_str(&format!("New bounties {}", when(board.expiry, now)));
+            let lead = match &board.place {
+                Some(place) => format!("{place} · New bounties "),
+                None => "New bounties ".to_owned(),
+            };
+            let note = when_text(ui, &lead, board.expiry, now);
             section_with(ui, &board.syndicate, Some(note), |ui| {
                 for (i, bounty) in board.bounties.iter().enumerate() {
                     if i > 0 {
@@ -160,13 +160,9 @@ impl Search {
     }
 }
 
-/// The color matches are drawn in: green, lighter on the dark theme.
+/// The color search matches are drawn in.
 fn match_color(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(0x6F, 0xD0, 0x8C)
-    } else {
-        Color32::from_rgb(0x1E, 0x7B, 0x3C)
-    }
+    theme::color(ui, ColorRole::Good)
 }
 
 /// An expandable row (a bounty, a bounty level, a mission) whose rewards are shown when
@@ -223,7 +219,11 @@ fn reward_list<'a>(
                 ui.label(item);
             }
             if let Some(chance) = chance {
-                ui.weak(format!(" {}", format::percent(chance)));
+                ui.label(
+                    RichText::new(format!(" {}", format::percent(chance)))
+                        .small()
+                        .color(theme::color(ui, ColorRole::Chance)),
+                );
             }
         }
     });
@@ -268,14 +268,17 @@ fn show_reward_board(
     search: &Search,
     now: Timestamp,
 ) {
-    let mut note = board.place.clone();
-    if let Some(change) = state
+    let change = state
         .board_changes
         .get(&board.syndicate)
-        .filter(|t| **t > now)
-    {
-        note.push_str(&format!(" · New bounties {}", when(*change, now)));
-    }
+        .filter(|t| **t > now);
+    let note: WidgetText = match change {
+        Some(change) => {
+            let lead = format!("{} · New bounties ", board.place);
+            when_text(ui, &lead, *change, now).into()
+        }
+        None => board.place.clone().into(),
+    };
     section_with(ui, &board.title, Some(note), |ui| {
         ui.weak(match board.kind {
             BoardKind::BountyLevels => "What each bounty level can reward.",

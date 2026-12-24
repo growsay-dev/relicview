@@ -7,9 +7,10 @@ use jiff::Timestamp;
 use relicview_core::Refinement;
 use relicview_core::worldstate::{Fissure, FissureKind, FissureTier, WorldState};
 
-use super::{PLACE_WIDTH, collapsible_with, none_now};
+use super::{PLACE_WIDTH, collapsible_card, none_now};
 use crate::ui::format;
 use crate::ui::images::{self, ImageCache};
+use crate::ui::theme::{self, ColorRole};
 
 /// How big the relic picture beside each tier is.
 const RELIC_SIZE: f32 = 96.0;
@@ -87,7 +88,10 @@ impl FissuresTab {
                 ui.label("Relics:");
                 ui.horizontal_wrapped(|ui| {
                     for (tier, shown) in FissureTier::ALL.iter().zip(&mut self.tiers_shown) {
-                        ui.checkbox(shown, tier.label());
+                        let label = RichText::new(tier.label()).color(
+                            theme::tier(ui, tier.label()).unwrap_or(ui.visuals().text_color()),
+                        );
+                        ui.checkbox(shown, label);
                     }
                     ui.add_space(8.0);
                     if ui.small_button("All").clicked() {
@@ -116,7 +120,11 @@ fn tier_section(
         n => format!("{n} open"),
     };
     let id = format!("fissures_{}", tier.label());
-    collapsible_with(ui, &id, tier.label(), Some(open), |ui| {
+    let mut title = theme::card_title(ui, tier.label());
+    if let Some(color) = theme::tier(ui, tier.label()) {
+        title = title.color(color);
+    }
+    collapsible_card(ui, &id, title, Some(open), |ui| {
         ui.horizontal_top(|ui| {
             let picture_width = RELIC_SIZE + 8.0;
             let list_width = (ui.available_width() - picture_width).max(PLACE_WIDTH);
@@ -144,20 +152,27 @@ fn fissure_grid(ui: &mut egui::Ui, tier: FissureTier, fissures: &[&Fissure], now
                     ui.strong(&fissure.mission_type);
                     ui.label(&fissure.node);
                 });
-                ui.label(fissure.enemy.as_deref().unwrap_or(""));
+                let enemy = fissure.enemy.as_deref().unwrap_or("");
+                match theme::faction(ui, enemy) {
+                    Some(color) => ui.label(RichText::new(enemy).color(color)),
+                    None => ui.label(enemy),
+                };
                 match fissure.kind {
                     FissureKind::Normal => ui.label(""),
                     FissureKind::SteelPath => {
-                        ui.label(RichText::new("Steel Path").color(ui.visuals().warn_fg_color))
+                        theme::badge(ui, "Steel Path", theme::color(ui, ColorRole::Warning))
                     }
                     FissureKind::VoidStorm => {
-                        ui.label(RichText::new("Void Storm").color(ui.visuals().hyperlink_color))
+                        theme::badge(ui, "Void Storm", theme::color(ui, ColorRole::Link))
                     }
                 };
-                ui.label(format!(
-                    "Ends in {}",
-                    format::countdown(now, fissure.expiry)
-                ));
+                ui.label(
+                    RichText::new(format!(
+                        "Ends in {}",
+                        format::countdown(now, fissure.expiry)
+                    ))
+                    .color(theme::countdown(ui, now, fissure.expiry)),
+                );
                 ui.end_row();
             }
         });

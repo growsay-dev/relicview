@@ -102,9 +102,68 @@ pub struct DropData {
     pub relics: Vec<RelicTable>,
     /// Resources that enemies drop themselves, e.g. Neural Sensors from Raptors.
     pub enemy_resources: Vec<EnemyResourceDrop>,
-    /// Bounty reward tables of the syndicates whose bounties the game picks itself (the
-    /// Holdfasts, Cavia, the Hex); see [`crate::reward_boards`].
+    /// Bounty reward tables: the Ostrons', Solaris United's and the Entrati's, and those
+    /// of the syndicates whose bounties the game picks itself (the Holdfasts, Cavia, the
+    /// Hex; see [`crate::reward_boards`]).
     pub bounty_rewards: Vec<BountyReward>,
+    /// Every other reward a non-Prime part can come from: enemies' blueprint drops, key
+    /// missions, special missions and the Sortie.
+    pub other_drops: Vec<OtherDrop>,
+}
+
+/// A reward that isn't a star chart mission's, a relic's or a bounty's, e.g. Hildryn's
+/// Neuroptics Blueprint at 38.72% from the Exploiter Orb.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OtherDrop {
+    pub kind: OtherDropKind,
+    /// The enemy, key or mission, e.g. "Exploiter Orb", "Recover The Orokin Archive" or
+    /// "Arbitrations". "Sortie" for the Sortie.
+    pub source: String,
+    /// "A", "B" or "C" for rewards that rotate.
+    pub rotation: Option<String>,
+    pub item: String,
+    pub rarity: String,
+    /// Percent chance per reward, or per kill for an enemy.
+    pub chance: f64,
+}
+
+/// Where an [`OtherDrop`] comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OtherDropKind {
+    /// An enemy's blueprint drop (the drop tables' "blueprintLocations").
+    Enemy,
+    /// A mission started with a key, e.g. an Orokin Derelict assassination.
+    Key,
+    /// A mission outside the star chart's reward tables, e.g. Arbitrations or the Kuva
+    /// Flood (the drop tables' "transientRewards").
+    Special,
+    /// The daily Sortie's reward.
+    Sortie,
+}
+
+impl OtherDropKind {
+    pub const ALL: [OtherDropKind; 4] = [
+        OtherDropKind::Enemy,
+        OtherDropKind::Key,
+        OtherDropKind::Special,
+        OtherDropKind::Sortie,
+    ];
+
+    /// How it's written in the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OtherDropKind::Enemy => "enemy",
+            OtherDropKind::Key => "key",
+            OtherDropKind::Special => "special",
+            OtherDropKind::Sortie => "sortie",
+        }
+    }
+
+    /// The kind written as [`Self::as_str`] writes it.
+    pub fn from_database(text: &str) -> Option<OtherDropKind> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == text)
+    }
 }
 
 /// One reward of a bounty level, e.g. "500 Endo" at 17.39% for the Zariman's level
@@ -155,21 +214,10 @@ pub struct Preferences {
     /// Light background theme instead of dark.
     #[serde(default)]
     pub light_mode: bool,
-    /// Pick the Prime Resurgence highlight color automatically (a gold suited to the theme).
-    #[serde(default = "yes")]
-    pub resurgence_color_auto: bool,
-    /// Custom Prime Resurgence highlight color, "#RRGGBB", used when
-    /// `resurgence_color_auto` is off.
+    /// The user's own colors. Before 0.4.2 only the two highlights had one, saved as
+    /// `resurgence_color` and `prime_legends_color` (see `preference_rows`).
     #[serde(default)]
-    pub resurgence_color: Option<String>,
-    /// Pick the Prime Legends highlight color automatically (a cyan suited to the
-    /// theme).
-    #[serde(default = "yes")]
-    pub prime_legends_color_auto: bool,
-    /// Custom Prime Legends highlight color, "#RRGGBB", used when
-    /// `prime_legends_color_auto` is off.
-    #[serde(default)]
-    pub prime_legends_color: Option<String>,
+    pub colors: ColorChoices,
     /// Expandable sections (e.g. a part's relic list) start opened rather than closed.
     #[serde(default = "yes")]
     pub sections_start_open: bool,
@@ -180,6 +228,9 @@ pub struct Preferences {
     /// Order of the relic list.
     #[serde(default)]
     pub relic_list_order: ListOrder,
+    /// Which warframes and weapons the Arsenal lists show (the "Show" dropdown).
+    #[serde(default)]
+    pub arsenal_list_shows: ArsenalShows,
     /// Squad size and refinement that relic drop chances are shown for.
     #[serde(default)]
     pub chances: ChanceSettings,
@@ -194,6 +245,103 @@ pub struct Preferences {
     /// installs it straight away and restarts.
     #[serde(default = "yes")]
     pub ask_before_updating: bool,
+    /// The warframe or weapon last open on each Arsenal tab, which the tab opens on.
+    #[serde(default)]
+    pub last_opened: LastOpened,
+}
+
+/// The warframe or weapon last open on each Arsenal tab, e.g. "Kullervo Prime" on
+/// Warframes. `None` for a tab nothing has been opened on yet: it opens on the first
+/// item of its list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LastOpened {
+    pub warframe: Option<String>,
+    pub primary: Option<String>,
+    pub secondary: Option<String>,
+    pub melee: Option<String>,
+}
+
+impl LastOpened {
+    /// The item last open on the `kind` tab.
+    pub fn get(&self, kind: ArsenalKind) -> Option<&str> {
+        let name = match kind {
+            ArsenalKind::Warframe => &self.warframe,
+            ArsenalKind::Primary => &self.primary,
+            ArsenalKind::Secondary => &self.secondary,
+            ArsenalKind::Melee => &self.melee,
+        };
+        name.as_deref()
+    }
+
+    /// Remember `name` as the item last open on the `kind` tab.
+    pub fn set(&mut self, kind: ArsenalKind, name: &str) {
+        let slot = match kind {
+            ArsenalKind::Warframe => &mut self.warframe,
+            ArsenalKind::Primary => &mut self.primary,
+            ArsenalKind::Secondary => &mut self.secondary,
+            ArsenalKind::Melee => &mut self.melee,
+        };
+        *slot = Some(name.to_owned());
+    }
+}
+
+/// A custom color for each thing the app colors, as "#RRGGBB". `None` uses the built-in
+/// color for the current theme (light or dark). What each one colors, and the built-in
+/// colors, are in the app's theme module (`relicview-gui`'s `ui/theme.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ColorChoices {
+    // The interface.
+    pub background: Option<String>,
+    pub panel: Option<String>,
+    pub card: Option<String>,
+    pub card_border: Option<String>,
+    pub field: Option<String>,
+    pub accent: Option<String>,
+    pub text: Option<String>,
+    pub secondary_text: Option<String>,
+    pub heading: Option<String>,
+    pub link: Option<String>,
+    // Emphasis.
+    pub good: Option<String>,
+    pub warning: Option<String>,
+    pub bad: Option<String>,
+    pub chance: Option<String>,
+    pub credits: Option<String>,
+    // Highlights.
+    pub resurgence: Option<String>,
+    pub prime_legends: Option<String>,
+    // Relic reward rarities.
+    pub common: Option<String>,
+    pub uncommon: Option<String>,
+    pub rare: Option<String>,
+    // Relic tiers.
+    pub lith: Option<String>,
+    pub meso: Option<String>,
+    pub neo: Option<String>,
+    pub axi: Option<String>,
+    pub requiem: Option<String>,
+    pub omnia: Option<String>,
+    // Factions.
+    pub grineer: Option<String>,
+    pub corpus: Option<String>,
+    pub infested: Option<String>,
+    pub orokin: Option<String>,
+    pub murmur: Option<String>,
+    pub narmer: Option<String>,
+    pub scaldra: Option<String>,
+    pub techrot: Option<String>,
+    // Day and night cycles.
+    pub warm_phase: Option<String>,
+    pub cool_phase: Option<String>,
+    // The sidebar's pages.
+    pub page_arsenal: Option<String>,
+    pub page_relics: Option<String>,
+    pub page_game_state: Option<String>,
+    pub page_search: Option<String>,
+    pub page_wiki: Option<String>,
+    pub page_settings: Option<String>,
 }
 
 /// The history sizes Settings offers, and the default.
@@ -256,6 +404,42 @@ impl ListOrder {
             ListOrder::Name => "Name",
             ListOrder::Source => "Source",
         }
+    }
+}
+
+/// Which warframes and weapons an Arsenal list shows (the "Show" dropdown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+pub enum ArsenalShows {
+    /// The Primes, then the non-Primes.
+    #[default]
+    All,
+    Primes,
+    NonPrimes,
+}
+
+impl ArsenalShows {
+    pub const ALL: [ArsenalShows; 3] = [
+        ArsenalShows::All,
+        ArsenalShows::Primes,
+        ArsenalShows::NonPrimes,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ArsenalShows::All => "All",
+            ArsenalShows::Primes => "Primes",
+            ArsenalShows::NonPrimes => "Non-Primes",
+        }
+    }
+
+    /// The list shows the Primes.
+    pub fn primes(self) -> bool {
+        self != ArsenalShows::NonPrimes
+    }
+
+    /// The list shows the non-Primes.
+    pub fn non_primes(self) -> bool {
+        self != ArsenalShows::Primes
     }
 }
 
@@ -326,10 +510,7 @@ impl Default for Preferences {
             hide_vaulted_primes: false,
             hide_vaulted_relics: false,
             light_mode: false,
-            resurgence_color_auto: true,
-            resurgence_color: None,
-            prime_legends_color_auto: true,
-            prime_legends_color: None,
+            colors: ColorChoices::default(),
             sections_start_open: true,
             history_size: DEFAULT_HISTORY_SIZE,
             prime_list_order: ListOrder::default(),
@@ -337,6 +518,8 @@ impl Default for Preferences {
             chances: ChanceSettings::default(),
             check_for_updates_at_startup: true,
             ask_before_updating: true,
+            last_opened: LastOpened::default(),
+            arsenal_list_shows: ArsenalShows::All,
         }
     }
 }
@@ -391,11 +574,82 @@ pub struct PartPlan {
     pub part: String,
     /// How many of this part the Prime takes: 2 for Nami Skyla Prime's Blade, 1 for most.
     pub needed: u64,
+    /// The relics that hold it. Empty for a non-Prime's part, which drops elsewhere.
     pub relics: Vec<RelicOption>,
     pub ideal: Option<FarmOption>,
     pub preferred: Option<FarmOption>,
+    /// Where a non-Prime's part drops (mission rewards, bounties, enemies, ...), most
+    /// likely first. Empty for a Prime's part, which comes from relics.
+    pub drops: Vec<PartDrop>,
+    /// The most likely of `drops`.
+    pub best_drop: Option<PartDrop>,
+    /// The most likely of `drops` among the preferred mission types.
+    pub preferred_drop: Option<PartDrop>,
     /// What building the part costs. `None` if the recipes couldn't be downloaded.
     pub recipe: Option<PartRecipe>,
+}
+
+/// A place that gives a non-Prime's part, e.g. Ash's Systems Blueprint at 38.72% from
+/// a Grineer Galleon assassination.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PartDrop {
+    pub source: DropSource,
+    /// Percent chance per reward, or per kill for an enemy.
+    pub chance: f64,
+}
+
+/// Where a [`PartDrop`] comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DropSource {
+    /// A star chart mission's reward.
+    Mission {
+        planet: String,
+        node: String,
+        game_mode: String,
+        rotation: Option<String>,
+    },
+    /// A bounty's reward, e.g. "Level 30 - 40 Orb Vallis Bounty", rotation A, Stage 3.
+    Bounty {
+        bounty: String,
+        rotation: Option<String>,
+        stage: Option<String>,
+    },
+    /// An enemy's drop.
+    Enemy { enemy: String },
+    /// A key mission's reward, e.g. "Recover The Orokin Archive".
+    Key {
+        key: String,
+        rotation: Option<String>,
+    },
+    /// A special mission's reward, e.g. "Arbitrations".
+    Special {
+        mission: String,
+        rotation: Option<String>,
+    },
+    /// The daily Sortie's reward.
+    Sortie,
+}
+
+impl DropSource {
+    /// The mission type, for a star chart mission (to match the preferred types).
+    pub fn game_mode(&self) -> Option<&str> {
+        match self {
+            DropSource::Mission { game_mode, .. } => Some(game_mode),
+            _ => None,
+        }
+    }
+
+    /// "A", "B" or "C" for rewards that rotate.
+    pub fn rotation(&self) -> Option<&str> {
+        match self {
+            DropSource::Mission { rotation, .. }
+            | DropSource::Bounty { rotation, .. }
+            | DropSource::Key { rotation, .. }
+            | DropSource::Special { rotation, .. } => rotation.as_deref(),
+            DropSource::Enemy { .. } | DropSource::Sortie => None,
+        }
+    }
 }
 
 /// What a blueprint takes to build, and where to farm each resource.
@@ -403,16 +657,18 @@ pub struct PartPlan {
 pub struct PartRecipe {
     pub credits: u64,
     pub resources: Vec<ResourceNeed>,
-    /// Other Primes it's built from, e.g. 2 Bronco Prime for Akbronco Prime. They come
-    /// from their own relics, so they aren't resources.
-    pub other_primes: Vec<PrimeCount>,
+    /// Other warframes or weapons it's built from, e.g. 2 Bronco Prime for Akbronco
+    /// Prime. They're built from their own blueprints, so they aren't resources.
+    pub other_items: Vec<ItemCount>,
 }
 
-/// A number of a Prime, e.g. 2 Bronco Prime.
+/// A number of a warframe or weapon, e.g. 2 Bronco Prime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PrimeCount {
+pub struct ItemCount {
     pub name: String,
     pub count: u64,
+    /// It's a Prime built from relics, not from a blueprint of its own.
+    pub from_relics: bool,
 }
 
 /// One resource a recipe needs, and where to farm it (see [`crate::resources`]).
@@ -552,15 +808,15 @@ pub struct StackChance {
 pub struct RecipeUse {
     /// The Prime, e.g. "Volt Prime".
     pub prime: String,
-    pub kind: PrimeKind,
+    pub kind: ArsenalKind,
     /// e.g. "Neuroptics Blueprint".
     pub part: String,
     pub count: u64,
 }
 
-/// What a Prime is, which decides its Arsenal tab.
+/// What a warframe or weapon is, which decides its Arsenal tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum PrimeKind {
+pub enum ArsenalKind {
     Warframe,
     /// Rifles, shotguns, bows, ... (DE's "LongGuns").
     Primary,
@@ -569,23 +825,35 @@ pub enum PrimeKind {
     Melee,
 }
 
-impl PrimeKind {
-    pub const ALL: [PrimeKind; 4] = [
-        PrimeKind::Warframe,
-        PrimeKind::Primary,
-        PrimeKind::Secondary,
-        PrimeKind::Melee,
+impl ArsenalKind {
+    pub const ALL: [ArsenalKind; 4] = [
+        ArsenalKind::Warframe,
+        ArsenalKind::Primary,
+        ArsenalKind::Secondary,
+        ArsenalKind::Melee,
     ];
 
     /// "warframe", "primary weapon", ... for sentences.
     pub fn description(self) -> &'static str {
         match self {
-            PrimeKind::Warframe => "warframe",
-            PrimeKind::Primary => "primary weapon",
-            PrimeKind::Secondary => "secondary weapon",
-            PrimeKind::Melee => "melee weapon",
+            ArsenalKind::Warframe => "warframe",
+            ArsenalKind::Primary => "primary weapon",
+            ArsenalKind::Secondary => "secondary weapon",
+            ArsenalKind::Melee => "melee weapon",
         }
     }
+}
+
+/// A warframe or weapon that relics don't hold parts of, in an Arsenal list: every
+/// non-Prime, and the few Primes that never came from relics (Excalibur Prime).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NonPrimeSummary {
+    /// e.g. "Ash".
+    pub name: String,
+    pub kind: ArsenalKind,
+    /// At least one of its parts (or its blueprint) is in the drop tables. Otherwise
+    /// it comes from somewhere they don't cover, such as the Market or a quest.
+    pub has_drops: bool,
 }
 
 /// A Prime warframe or weapon in an Arsenal list.
@@ -593,7 +861,7 @@ impl PrimeKind {
 pub struct PrimeSummary {
     /// e.g. "Volt Prime".
     pub name: String,
-    pub kind: PrimeKind,
+    pub kind: ArsenalKind,
     /// Parts with at least one relic that a current mission drops.
     pub farmable_parts: usize,
     pub total_parts: usize,
@@ -652,12 +920,19 @@ pub struct RelicDetail {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct PrimePlan {
-    /// e.g. "Volt Prime".
+/// A warframe or weapon's parts, where to get each one, and what building them takes.
+pub struct ArsenalPlan {
+    /// e.g. "Volt Prime" or "Ash".
     pub name: String,
-    pub kind: PrimeKind,
+    pub kind: ArsenalKind,
+    /// A Prime whose parts come from relics. Otherwise its parts come from the drop
+    /// tables' other rewards ([`PartPlan::drops`]), or from somewhere the drop tables
+    /// don't cover (the Market, a quest, the Clan Dojo, ...).
+    pub from_relics: bool,
+    /// Its parts, the main blueprint first. Empty if DE's export has no recipe for it
+    /// (Kuva Lich weapons, for one).
     pub parts: Vec<PartPlan>,
-    /// What the whole Prime takes to build: every part's resources and credits added up.
+    /// What the whole item takes to build: every part's resources and credits added up.
     /// `None` until the recipes are downloaded.
     pub total_recipe: Option<PartRecipe>,
     pub preferred_types: Vec<String>,
@@ -691,8 +966,7 @@ mod tests {
         let p: Preferences = serde_json::from_str(r#"{"mission_types":["Survival"]}"#).unwrap();
         assert!(p.mission_types.contains("Survival"));
         assert!(!p.sidebar_collapsed && !p.hide_vaulted_primes && !p.hide_vaulted_relics);
-        assert!(!p.light_mode && p.resurgence_color_auto && p.resurgence_color.is_none());
-        assert!(p.prime_legends_color_auto && p.prime_legends_color.is_none());
+        assert!(!p.light_mode && p.colors == ColorChoices::default());
         assert!(p.sections_start_open);
         assert_eq!(p.history_size, DEFAULT_HISTORY_SIZE);
         assert_eq!(p.prime_list_order, ListOrder::Name);

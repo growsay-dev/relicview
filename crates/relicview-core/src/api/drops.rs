@@ -10,8 +10,8 @@ use serde::Deserialize;
 
 use crate::config::ApiConfig;
 use crate::models::{
-    BountyReward, DataInfo, DropData, EnemyResourceDrop, MissionNode, MissionReward, RelicReward,
-    RelicTable,
+    BountyReward, DataInfo, DropData, EnemyResourceDrop, MissionNode, MissionReward, OtherDrop,
+    OtherDropKind, RelicReward, RelicTable,
 };
 use crate::railjack::RailjackNodes;
 
@@ -58,6 +58,67 @@ struct RawAll {
     entrati_lab_rewards: Vec<RawBounty>,
     #[serde(default)]
     hex_rewards: Vec<RawBounty>,
+    #[serde(default)]
+    cetus_bounty_rewards: Vec<RawBounty>,
+    #[serde(default)]
+    solaris_bounty_rewards: Vec<RawBounty>,
+    #[serde(default)]
+    deimos_rewards: Vec<RawBounty>,
+    /// Enemies that drop each blueprint.
+    #[serde(default)]
+    blueprint_locations: Vec<RawBlueprintLocation>,
+    #[serde(default)]
+    key_rewards: Vec<RawKey>,
+    /// Special missions' rewards, e.g. Arbitrations'.
+    #[serde(default)]
+    transient_rewards: Vec<RawSpecialMission>,
+    #[serde(default)]
+    sortie_rewards: Vec<RawReward>,
+}
+
+/// The enemies that drop one blueprint.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawBlueprintLocation {
+    blueprint_name: String,
+    enemies: Vec<RawBlueprintEnemy>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawBlueprintEnemy {
+    enemy_name: String,
+    #[serde(default)]
+    rarity: String,
+    /// Percent chance per kill: the enemy's chance to drop a blueprint at all, times
+    /// this blueprint's share of its drops.
+    chance: f64,
+}
+
+/// A key mission's rewards, by rotation.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawKey {
+    key_name: String,
+    rewards: BTreeMap<String, Vec<RawReward>>,
+}
+
+/// A special mission's rewards; rotating ones say their rotation on each row.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawSpecialMission {
+    objective_name: String,
+    rewards: Vec<RawSpecialReward>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawSpecialReward {
+    rotation: Option<String>,
+    item_name: String,
+    #[serde(default)]
+    rarity: String,
+    chance: f64,
 }
 
 /// One bounty level's rewards, by rotation.
@@ -203,6 +264,9 @@ pub fn parse_all(json: &[u8]) -> Result<DropData> {
         ("zarimanRewards", raw.zariman_rewards),
         ("entratiLabRewards", raw.entrati_lab_rewards),
         ("hexRewards", raw.hex_rewards),
+        ("cetusBountyRewards", raw.cetus_bounty_rewards),
+        ("solarisBountyRewards", raw.solaris_bounty_rewards),
+        ("deimosRewards", raw.deimos_rewards),
     ];
     let bounty_rewards = bounty_tables
         .into_iter()
@@ -213,12 +277,70 @@ pub fn parse_all(json: &[u8]) -> Result<DropData> {
         })
         .collect();
 
+    let mut other_drops = Vec::new();
+    for location in raw.blueprint_locations {
+        for enemy in location.enemies {
+            other_drops.push(OtherDrop {
+                kind: OtherDropKind::Enemy,
+                source: enemy.enemy_name,
+                rotation: None,
+                item: location.blueprint_name.clone(),
+                rarity: enemy.rarity,
+                chance: enemy.chance,
+            });
+        }
+    }
+    for key in raw.key_rewards {
+        for (rotation, rows) in key.rewards {
+            let rewards = merge_rows(Some(rotation), rows);
+            other_drops.extend(other_drops_from(OtherDropKind::Key, &key.key_name, rewards));
+        }
+    }
+    for mission in raw.transient_rewards {
+        // Rows of every rotation are in one list: one table per rotation.
+        let mut by_rotation: BTreeMap<Option<String>, Vec<RawReward>> = BTreeMap::new();
+        for row in mission.rewards {
+            by_rotation
+                .entry(row.rotation)
+                .or_default()
+                .push(RawReward {
+                    item_name: row.item_name,
+                    rarity: row.rarity,
+                    chance: row.chance,
+                });
+        }
+        for (rotation, rows) in by_rotation {
+            let rewards = merge_rows(rotation, rows);
+            let source = &mission.objective_name;
+            other_drops.extend(other_drops_from(OtherDropKind::Special, source, rewards));
+        }
+    }
+    let sortie = merge_rows(None, raw.sortie_rewards);
+    other_drops.extend(other_drops_from(OtherDropKind::Sortie, "Sortie", sortie));
+
     Ok(DropData {
         info: None,
         missions,
         relics,
         enemy_resources,
         bounty_rewards,
+        other_drops,
+    })
+}
+
+/// One reward table's merged rows as [`OtherDrop`]s from `source`.
+fn other_drops_from(
+    kind: OtherDropKind,
+    source: &str,
+    rewards: Vec<MissionReward>,
+) -> impl Iterator<Item = OtherDrop> {
+    rewards.into_iter().map(move |r| OtherDrop {
+        kind,
+        source: source.to_owned(),
+        rotation: r.rotation,
+        item: r.item,
+        rarity: r.rarity,
+        chance: r.chance,
     })
 }
 
@@ -461,5 +583,45 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn enemy_key_special_and_sortie_rewards_are_read() {
+        let json = r#"{"missionRewards": {}, "relics": [],
+          "blueprintLocations": [{"itemName": "Hildryn Neuroptics Blueprint",
+            "blueprintName": "Hildryn Neuroptics Blueprint", "enemies": [
+              {"enemyName": "Exploiter Orb", "enemyItemDropChance": 100,
+               "enemyBlueprintDropChance": 100, "rarity": "Uncommon", "chance": 38.72}]}],
+          "keyRewards": [{"keyName": "Recover The Orokin Archive", "rewards": {
+            "A": [{"itemName": "Vitality", "rarity": "Uncommon", "chance": 100}]}}],
+          "transientRewards": [{"objectiveName": "Arbitrations", "rewards": [
+            {"rotation": "A", "itemName": "Endo", "rarity": "Common", "chance": 60},
+            {"rotation": "A", "itemName": "Endo", "rarity": "Common", "chance": 40},
+            {"rotation": "C", "itemName": "Vitus Essence", "rarity": "Rare", "chance": 100}]}],
+          "sortieRewards": [{"itemName": "Riven Mod", "rarity": "Rare", "chance": 100}]
+        }"#;
+        let data = parse_all(json.as_bytes()).unwrap();
+        let find = |kind: OtherDropKind, item: &str| {
+            let found = data
+                .other_drops
+                .iter()
+                .find(|d| d.kind == kind && d.item == item);
+            found
+                .unwrap_or_else(|| panic!("no {kind:?} drop of {item}"))
+                .clone()
+        };
+        let orb = find(OtherDropKind::Enemy, "Hildryn Neuroptics Blueprint");
+        assert_eq!((orb.source.as_str(), orb.chance), ("Exploiter Orb", 38.72));
+        let key = find(OtherDropKind::Key, "Vitality");
+        assert_eq!(key.source, "Recover The Orokin Archive");
+        assert_eq!(key.rotation.as_deref(), Some("A"));
+        let endo = find(OtherDropKind::Special, "Endo");
+        assert_eq!(
+            endo.chance, 100.0,
+            "repeated rows of one rotation are summed"
+        );
+        let essence = find(OtherDropKind::Special, "Vitus Essence");
+        assert_eq!(essence.rotation.as_deref(), Some("C"));
+        assert_eq!(find(OtherDropKind::Sortie, "Riven Mod").source, "Sortie");
     }
 }

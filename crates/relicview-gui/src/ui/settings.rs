@@ -1,11 +1,14 @@
 //! Preferences (saved in the database) and drop-data controls.
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use relicview_core::update::InstallKind;
-use relicview_core::{HISTORY_SIZES, Preferences};
+use relicview_core::{ColorChoices, HISTORY_SIZES, Preferences};
+
+use std::collections::HashMap;
 
 use super::DataState;
-use super::theme::{self, Highlight};
+use super::sections::{self, Start};
+use super::theme::{self, ColorGroup, ColorRole};
 use super::update::Updates;
 
 /// What the user did on this page this frame.
@@ -25,24 +28,15 @@ pub enum SettingsAction {
 /// State the Settings page keeps between frames.
 #[derive(Default)]
 pub struct SettingsPage {
-    resurgence_color_box: ColorBox,
-    prime_legends_color_box: ColorBox,
-}
-
-/// What's typed in one color box. It's saved only once it's a valid color, so this keeps
-/// the half-typed text between frames.
-#[derive(Default)]
-struct ColorBox {
-    hex: String,
-    /// `hex` has been filled in from the preferences.
-    loaded: bool,
+    /// Hex boxes being typed in: what's typed so far. A color is saved only once it's
+    /// valid, so this keeps half-typed text between frames.
+    typing: HashMap<ColorRole, String>,
 }
 
 impl SettingsPage {
-    /// Saved preferences arrived: show their colors, not the defaults'.
+    /// Saved preferences arrived: show their colors, not what was being typed.
     pub fn on_preferences_loaded(&mut self) {
-        self.resurgence_color_box.loaded = false;
-        self.prime_legends_color_box.loaded = false;
+        self.typing.clear();
     }
 
     pub fn show(
@@ -57,117 +51,113 @@ impl SettingsPage {
         show(ui, prefs, mission_types, data, updates, install_kind, self)
     }
 
-    fn color_box(&mut self, highlight: Highlight) -> &mut ColorBox {
-        match highlight {
-            Highlight::Resurgence => &mut self.resurgence_color_box,
-            Highlight::PrimeLegends => &mut self.prime_legends_color_box,
-        }
-    }
-
-    fn theme_section(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences) -> bool {
+    /// Light or dark mode, and every color. Returns `true` when one changed.
+    fn appearance_section(&mut self, ui: &mut egui::Ui, prefs: &mut Preferences) -> bool {
         let mut changed = false;
-        ui.strong("Theme");
-        egui::Grid::new("theme")
-            .num_columns(2)
-            .spacing([16.0, 8.0])
-            .show(ui, |ui| {
-                ui.label("Background");
-                ui.horizontal(|ui| {
-                    ui.label("Dark");
-                    changed |= toggle_switch(ui, &mut prefs.light_mode)
-                        .on_hover_text("Switch between dark and light mode")
-                        .changed();
-                    ui.label("Light");
-                });
-                ui.end_row();
-
-                for highlight in Highlight::ALL {
-                    ui.label(format!("{} color", highlight.label()));
-                    // The automatic color depends on the theme, which may have just changed.
-                    let dark_mode = !prefs.light_mode;
-                    let (auto, custom_hex) = highlight.saved_choice(prefs);
-                    let color_box = self.color_box(highlight);
-                    changed |= color_row(ui, highlight, dark_mode, auto, custom_hex, color_box);
-                    ui.end_row();
-                }
-            });
+        ui.label(theme::card_title(ui, "Appearance"));
+        ui.weak(
+            "Every color RelicView uses. Each has a built-in color for dark and for light \
+             mode; pick your own to replace it in both.",
+        );
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.weak("Preview:");
-            ui.label(RichText::new("Sevagoth Prime").color(theme::resurgence(ui)));
-            ui.label(RichText::new("Volt Prime").color(theme::prime_legends(ui)));
+            ui.label("Mode");
+            ui.add_space(8.0);
+            ui.label("Dark");
+            changed |= toggle_switch(ui, &mut prefs.light_mode)
+                .on_hover_text("Switch between dark and light mode")
+                .changed();
+            ui.label("Light");
+            ui.add_space(16.0);
+            let any_custom = ColorRole::ALL
+                .iter()
+                .any(|role| role.choice(&prefs.colors).is_some());
+            let reset_all = ui
+                .add_enabled(any_custom, egui::Button::new("Reset all colors"))
+                .on_hover_text("Go back to the built-in colors");
+            if reset_all.clicked() {
+                prefs.colors = ColorChoices::default();
+                self.typing.clear();
+                changed = true;
+            }
         });
+        ui.add_space(6.0);
+        for group in ColorGroup::ALL {
+            sections::expandable(ui, group.label(), ("settings_colors", group.label()))
+                .starts(Start::Closed)
+                .show(ui, |ui| {
+                    egui::Grid::new(("colors", group.label()))
+                        .num_columns(4)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            for role in group.roles() {
+                                changed |= self.color_row(ui, role, &mut prefs.colors);
+                                ui.end_row();
+                            }
+                        });
+                });
+        }
         changed
     }
-}
 
-/// One color setting: an "Automatic" checkbox, a hex box (disabled while Automatic is
-/// checked) and a swatch. Returns `true` when the saved choice changed.
-fn color_row(
-    ui: &mut egui::Ui,
-    highlight: Highlight,
-    dark_mode: bool,
-    auto: &mut bool,
-    custom_hex: &mut Option<String>,
-    color_box: &mut ColorBox,
-) -> bool {
-    let mut changed = false;
-    let auto_hex = theme::to_hex(highlight.auto_color(dark_mode));
-    if !color_box.loaded {
-        color_box.hex = custom_hex.clone().unwrap_or(auto_hex.clone());
-        color_box.loaded = true;
-    }
-    ui.horizontal(|ui| {
-        let auto_toggled = ui
-            .checkbox(auto, "Automatic")
-            .on_hover_text("Use the built-in color, adjusted for light or dark mode")
-            .changed();
-        if auto_toggled {
-            if !*auto {
-                // Start the custom color from the one currently shown.
-                let start = custom_hex.clone().unwrap_or(auto_hex.clone());
-                color_box.hex = start.clone();
-                *custom_hex = Some(start);
-            }
+    /// One color: its name, a swatch that opens a color picker, a hex box and Reset.
+    /// Returns `true` when the saved color changed.
+    fn color_row(&mut self, ui: &mut egui::Ui, role: ColorRole, colors: &mut ColorChoices) -> bool {
+        let mut changed = false;
+        ui.label(role.label()).on_hover_text(role.description());
+
+        let current = theme::color(ui, role);
+        let mut picked = current;
+        let picker = egui::color_picker::color_edit_button_srgba(
+            ui,
+            &mut picked,
+            egui::color_picker::Alpha::Opaque,
+        );
+        if picker.changed() && picked != current {
+            *role.choice_mut(colors) = Some(theme::to_hex(picked));
+            self.typing.remove(&role);
             changed = true;
         }
 
-        let mut shown = if *auto {
-            auto_hex.clone()
-        } else {
-            color_box.hex.clone()
-        };
-        let edit = ui.add_enabled(
-            !*auto,
-            egui::TextEdit::singleline(&mut shown)
+        let mut typed = self
+            .typing
+            .get(&role)
+            .cloned()
+            .unwrap_or_else(|| theme::to_hex(current));
+        let edit = ui.add_sized(
+            [84.0, ui.spacing().interact_size.y],
+            egui::TextEdit::singleline(&mut typed)
                 .char_limit(7)
-                .desired_width(72.0)
                 .font(egui::TextStyle::Monospace)
                 .hint_text("#RRGGBB"),
         );
-        let valid = theme::parse_hex(&shown);
-        if !*auto && edit.changed() {
-            color_box.hex = shown;
+        let valid = theme::parse_hex(&typed);
+        if edit.changed() {
             if let Some(c) = valid {
-                *custom_hex = Some(theme::to_hex(c));
+                *role.choice_mut(colors) = Some(theme::to_hex(c));
                 changed = true;
             }
+            self.typing.insert(role, typed);
+        } else if !edit.has_focus() {
+            self.typing.remove(&role);
         }
 
-        // Swatch: the color that is (or would be) used.
-        let preview = valid.unwrap_or_else(|| theme::color(ui, highlight));
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 3.0, preview);
-        ui.painter().rect_stroke(
-            rect,
-            3.0,
-            ui.visuals().widgets.noninteractive.bg_stroke,
-            egui::StrokeKind::Inside,
-        );
-        if !*auto && valid.is_none() {
-            ui.colored_label(ui.visuals().error_fg_color, "Use a hex color like #F2C254");
-        }
-    });
-    changed
+        ui.horizontal(|ui| {
+            let custom = role.choice(colors).is_some();
+            let reset = ui
+                .add_enabled(custom, egui::Button::new("Reset").small())
+                .on_hover_text("Use the built-in color");
+            if reset.clicked() {
+                *role.choice_mut(colors) = None;
+                self.typing.remove(&role);
+                changed = true;
+            }
+            if edit.has_focus() && valid.is_none() {
+                ui.colored_label(ui.visuals().error_fg_color, "Use a hex color like #F2C254");
+            }
+        });
+        changed
+    }
 }
 
 /// Layout settings. Returns `true` when one changed.
@@ -175,7 +165,8 @@ fn color_row(
 fn layout_section(ui: &mut egui::Ui, prefs: &mut Preferences) -> SettingsAction {
     let mut changed = false;
     let mut reset_sections = false;
-    ui.strong("Layout");
+    ui.label(theme::card_title(ui, "Layout"));
+    ui.add_space(4.0);
     egui::Grid::new("layout")
         .num_columns(2)
         .spacing([16.0, 8.0])
@@ -235,9 +226,7 @@ fn updates_section(
     install_kind: &InstallKind,
 ) -> Option<SettingsAction> {
     let mut action = None;
-    ui.add_space(16.0);
-    ui.separator();
-    ui.strong("Updates");
+    ui.label(theme::card_title(ui, "Updates"));
     ui.label(install_kind.version_line());
     if let Some(note) = install_kind.manual_update_note() {
         ui.weak(note);
@@ -349,98 +338,105 @@ fn show(
 ) -> SettingsAction {
     let mut action = SettingsAction::None;
     egui::ScrollArea::vertical().show(ui, |ui| {
-        ui.heading("Settings");
-        ui.add_space(8.0);
-
-        ui.strong("Preferred mission types");
-        ui.label(
-            "Pick the mission types you like to run. Each Prime part then shows a \
-             \"preferred\" mission from these types next to the ideal one from any type.",
+        theme::page_title(
+            ui,
+            "Settings",
+            Some("Saved on this computer as you change them."),
         );
-        ui.add_space(4.0);
-        if mission_types.is_empty() {
-            ui.weak("Mission types appear once drop data has been downloaded.");
-        } else {
-            let columns = 3;
-            egui::Grid::new("mission_types")
-                .num_columns(columns)
-                .spacing([24.0, 4.0])
-                .show(ui, |ui| {
-                    for (i, t) in mission_types.iter().enumerate() {
-                        let mut on = prefs.mission_types.contains(t);
-                        if ui.checkbox(&mut on, t).changed() {
-                            if on {
-                                prefs.mission_types.insert(t.clone());
-                            } else {
-                                prefs.mission_types.remove(t);
-                            }
-                            action = SettingsAction::PreferencesChanged;
-                        }
-                        if (i + 1) % columns == 0 {
-                            ui.end_row();
-                        }
-                    }
-                });
+
+        theme::card(ui, |ui| {
+            ui.label(theme::card_title(ui, "Preferred mission types"));
+            ui.weak(
+                "Pick the mission types you like to run. Each Prime part then shows a \
+             \"preferred\" mission from these types next to the ideal one from any type.",
+            );
             ui.add_space(4.0);
-            if ui
-                .add_enabled(
-                    !prefs.mission_types.is_empty(),
-                    egui::Button::new("Clear all"),
-                )
-                .clicked()
-            {
-                prefs.mission_types.clear();
-                action = SettingsAction::PreferencesChanged;
-            }
-        }
-
-        ui.add_space(16.0);
-        ui.separator();
-        if page.theme_section(ui, prefs) {
-            action = SettingsAction::PreferencesChanged;
-        }
-
-        ui.add_space(16.0);
-        ui.separator();
-        let layout = layout_section(ui, prefs);
-        if layout != SettingsAction::None {
-            action = layout;
-        }
-
-        ui.add_space(16.0);
-        ui.separator();
-        ui.strong("Drop data");
-        match &data.info {
-            Some(info) => ui.label(format!(
-                "Drop tables last changed {} (version {}).",
-                info.modified_date(),
-                // By characters, not bytes: the hash comes from the server.
-                info.hash.chars().take(8).collect::<String>()
-            )),
-            None => ui.label("Not downloaded yet."),
-        };
-        ui.label("RelicView checks for new drop tables every time it starts.");
-        ui.horizontal(|ui| {
-            ui.add_enabled_ui(!data.refreshing, |ui| {
-                if ui.button("Check for updates").clicked() {
-                    action = SettingsAction::Refresh { force: false };
-                }
+            if mission_types.is_empty() {
+                ui.weak("Mission types appear once drop data has been downloaded.");
+            } else {
+                let columns = 3;
+                egui::Grid::new("mission_types")
+                    .num_columns(columns)
+                    .spacing([24.0, 4.0])
+                    .show(ui, |ui| {
+                        for (i, t) in mission_types.iter().enumerate() {
+                            let mut on = prefs.mission_types.contains(t);
+                            if ui.checkbox(&mut on, t).changed() {
+                                if on {
+                                    prefs.mission_types.insert(t.clone());
+                                } else {
+                                    prefs.mission_types.remove(t);
+                                }
+                                action = SettingsAction::PreferencesChanged;
+                            }
+                            if (i + 1) % columns == 0 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                ui.add_space(4.0);
                 if ui
-                    .button("Re-download")
-                    .on_hover_text("Download even if nothing changed")
+                    .add_enabled(
+                        !prefs.mission_types.is_empty(),
+                        egui::Button::new("Clear all"),
+                    )
                     .clicked()
                 {
-                    action = SettingsAction::Refresh { force: true };
+                    prefs.mission_types.clear();
+                    action = SettingsAction::PreferencesChanged;
                 }
-            });
-            if data.refreshing {
-                ui.spinner();
             }
         });
 
-        if let Some(a) = updates_section(ui, prefs, updates, install_kind) {
-            action = a;
-        }
+        theme::card(ui, |ui| {
+            if page.appearance_section(ui, prefs) {
+                action = SettingsAction::PreferencesChanged;
+            }
+        });
+
+        theme::card(ui, |ui| {
+            let layout = layout_section(ui, prefs);
+            if layout != SettingsAction::None {
+                action = layout;
+            }
+        });
+
+        theme::card(ui, |ui| {
+            ui.label(theme::card_title(ui, "Drop data"));
+            match &data.info {
+                Some(info) => ui.label(format!(
+                    "Drop tables last changed {} (version {}).",
+                    info.modified_date(),
+                    // By characters, not bytes: the hash comes from the server.
+                    info.hash.chars().take(8).collect::<String>()
+                )),
+                None => ui.label("Not downloaded yet."),
+            };
+            ui.label("RelicView checks for new drop tables every time it starts.");
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!data.refreshing, |ui| {
+                    if ui.button("Check for updates").clicked() {
+                        action = SettingsAction::Refresh { force: false };
+                    }
+                    if ui
+                        .button("Re-download")
+                        .on_hover_text("Download even if nothing changed")
+                        .clicked()
+                    {
+                        action = SettingsAction::Refresh { force: true };
+                    }
+                });
+                if data.refreshing {
+                    ui.spinner();
+                }
+            });
+        });
+
+        theme::card(ui, |ui| {
+            if let Some(a) = updates_section(ui, prefs, updates, install_kind) {
+                action = a;
+            }
+        });
     });
     action
 }

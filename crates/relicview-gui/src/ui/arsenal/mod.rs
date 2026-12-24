@@ -1,78 +1,86 @@
-//! Arsenal page: Prime warframes and weapons, one sub-tab per kind along the top
-//! (Warframes, Primary, Secondary, Melee). Every tab is the same page
-//! ([`primes::PrimesPage`]) listing a different kind; this module picks the tab and
-//! shares what the tabs have in common.
+//! Arsenal page: warframes and weapons, one sub-tab per kind along the top (Warframes,
+//! Primary, Secondary, Melee). Every tab is the same page ([`primes::PrimesPage`])
+//! listing a different kind: the Primes first, then the non-Primes. This module picks
+//! the tab and shares what the tabs have in common.
 
 pub mod primes;
 
 use std::collections::BTreeMap;
 
 use eframe::egui;
-use relicview_core::{ChanceSettings, PrimeKind, PrimePlan, PrimeSummary, Resurgence};
+use relicview_core::{ArsenalKind, ArsenalPlan, ChanceSettings, LastOpened, Resurgence};
 
 use super::nav::Nav;
 use super::tabs::{self, Tab};
-use super::tasks::Tasks;
+use super::tasks::{ArsenalLists, Tasks};
 use primes::{ListSettings, PrimesPage};
 
-/// The sub-tabs, one per kind of Prime, in the order they're shown.
-impl Tab for PrimeKind {
-    const ALL: &'static [PrimeKind] = &PrimeKind::ALL;
+/// The sub-tabs, one per kind of warframe or weapon, in the order they're shown.
+impl Tab for ArsenalKind {
+    const ALL: &'static [ArsenalKind] = &ArsenalKind::ALL;
 
     fn label(self) -> &'static str {
         match self {
-            PrimeKind::Warframe => "Warframes",
-            PrimeKind::Primary => "Primary",
-            PrimeKind::Secondary => "Secondary",
-            PrimeKind::Melee => "Melee",
+            ArsenalKind::Warframe => "Warframes",
+            ArsenalKind::Primary => "Primary",
+            ArsenalKind::Secondary => "Secondary",
+            ArsenalKind::Melee => "Melee",
         }
     }
 }
 
 pub struct ArsenalPage {
     /// The sub-tab currently shown.
-    pub current_tab: PrimeKind,
+    pub current_tab: ArsenalKind,
     warframes: PrimesPage,
     primary: PrimesPage,
     secondary: PrimesPage,
     melee: PrimesPage,
-    /// Every Prime's kind, for opening a Prime by name from anywhere.
-    pub kinds: BTreeMap<String, PrimeKind>,
+    /// Every listed warframe's and weapon's kind, for opening one by name from anywhere.
+    pub kinds: BTreeMap<String, ArsenalKind>,
     /// "Hide vaulted" and "Sort", shared by every tab.
     pub list_settings: ListSettings,
-    /// A Prime to open once the list has loaded (from `--warframe`, `--weapon` or a link).
+    /// A warframe or weapon to open once the lists have loaded (from `--warframe`,
+    /// `--weapon` or a link).
     pending: Option<String>,
+    /// The item last open on each tab, from the preferences: a tab shown with nothing
+    /// selected opens on it. `None` until the preferences have loaded.
+    last_opened: Option<LastOpened>,
+    /// The lists include the weapons and non-Primes, which come with the recipes.
+    recipes_listed: bool,
 }
 
 impl ArsenalPage {
     pub fn new(pending: Option<String>) -> Self {
         Self {
-            current_tab: PrimeKind::Warframe,
-            warframes: PrimesPage::new(PrimeKind::Warframe),
-            primary: PrimesPage::new(PrimeKind::Primary),
-            secondary: PrimesPage::new(PrimeKind::Secondary),
-            melee: PrimesPage::new(PrimeKind::Melee),
+            current_tab: ArsenalKind::Warframe,
+            warframes: PrimesPage::new(ArsenalKind::Warframe),
+            primary: PrimesPage::new(ArsenalKind::Primary),
+            secondary: PrimesPage::new(ArsenalKind::Secondary),
+            melee: PrimesPage::new(ArsenalKind::Melee),
             kinds: BTreeMap::new(),
             list_settings: ListSettings::default(),
             pending,
+            last_opened: None,
+            recipes_listed: false,
         }
     }
 
-    fn page(&self, kind: PrimeKind) -> &PrimesPage {
+    fn page(&self, kind: ArsenalKind) -> &PrimesPage {
         match kind {
-            PrimeKind::Warframe => &self.warframes,
-            PrimeKind::Primary => &self.primary,
-            PrimeKind::Secondary => &self.secondary,
-            PrimeKind::Melee => &self.melee,
+            ArsenalKind::Warframe => &self.warframes,
+            ArsenalKind::Primary => &self.primary,
+            ArsenalKind::Secondary => &self.secondary,
+            ArsenalKind::Melee => &self.melee,
         }
     }
 
-    fn page_mut(&mut self, kind: PrimeKind) -> &mut PrimesPage {
+    fn page_mut(&mut self, kind: ArsenalKind) -> &mut PrimesPage {
         match kind {
-            PrimeKind::Warframe => &mut self.warframes,
-            PrimeKind::Primary => &mut self.primary,
-            PrimeKind::Secondary => &mut self.secondary,
-            PrimeKind::Melee => &mut self.melee,
+            ArsenalKind::Warframe => &mut self.warframes,
+            ArsenalKind::Primary => &mut self.primary,
+            ArsenalKind::Secondary => &mut self.secondary,
+            ArsenalKind::Melee => &mut self.melee,
         }
     }
 
@@ -85,29 +93,31 @@ impl ArsenalPage {
         ]
     }
 
-    /// The Prime selected in a tab, if any.
-    pub fn selected(&self, tab: PrimeKind) -> Option<String> {
+    /// The warframe or weapon selected in a tab, if any.
+    pub fn selected(&self, tab: ArsenalKind) -> Option<String> {
         self.page(tab).selected.clone()
     }
 
-    /// A new list of every Prime: each tab keeps its own kind.
-    pub fn on_list(&mut self, list: Vec<PrimeSummary>, tasks: &Tasks) {
-        self.kinds = list.iter().map(|p| (p.name.clone(), p.kind)).collect();
+    /// New lists of every warframe and weapon: each tab keeps its own kind.
+    pub fn on_lists(&mut self, lists: ArsenalLists, tasks: &Tasks) {
+        let primes = lists.primes.iter().map(|p| (p.name.clone(), p.kind));
+        let non_primes = lists.non_primes.iter().map(|n| (n.name.clone(), n.kind));
+        self.kinds = primes.chain(non_primes).collect();
         for page in self.pages_mut() {
-            page.on_list(&list);
+            page.on_lists(&lists);
         }
+        self.recipes_listed = !lists.non_primes.is_empty();
         if let Some(name) = self.pending.take() {
             let found = self.select(&name, tasks);
-            // Weapons are only listed once the crafting recipes have downloaded, so a
-            // weapon may still be on its way.
-            let weapons_listed = list.iter().any(|p| p.kind != PrimeKind::Warframe);
-            if !found && !weapons_listed {
+            // Weapons and non-Primes are only listed once the crafting recipes have
+            // downloaded, so one may still be on its way.
+            if !found && !self.recipes_listed {
                 self.pending = Some(name);
             }
         }
     }
 
-    pub fn on_plan(&mut self, prime: String, result: anyhow::Result<PrimePlan>) {
+    pub fn on_plan(&mut self, prime: String, result: anyhow::Result<ArsenalPlan>) {
         let showing = self
             .pages_mut()
             .into_iter()
@@ -117,14 +127,15 @@ impl ArsenalPage {
         }
     }
 
-    /// Open a Prime by name ("volt", "Braton Prime") in its tab. Waits for the list if it
-    /// hasn't loaded yet. Returns whether the Prime was found (or is waited for).
+    /// Open a warframe or weapon by name ("Volt", "braton prime", "kullervo") in its tab
+    /// (see [`PrimesPage::find`]). Waits for the lists if they haven't loaded yet.
+    /// Returns whether it was found (or is waited for).
     pub fn select(&mut self, name: &str, tasks: &Tasks) -> bool {
         if self.kinds.is_empty() {
             self.pending = Some(name.to_owned());
             return true;
         }
-        for kind in PrimeKind::ALL {
+        for kind in ArsenalKind::ALL {
             if let Some(found) = self.page(kind).find(name).map(str::to_owned) {
                 self.current_tab = kind;
                 self.page_mut(kind).select(&found, tasks);
@@ -132,8 +143,61 @@ impl ArsenalPage {
             }
         }
         let current = self.current_tab;
-        self.page_mut(current).error = Some(format!("no Prime named `{name}`"));
+        self.page_mut(current).error = Some(format!("nothing named `{name}`"));
         false
+    }
+
+    /// The items last open on each tab, from the saved preferences. Only the first time:
+    /// after that, the tabs themselves are what's last open.
+    pub fn set_last_opened(&mut self, saved: &LastOpened) {
+        if self.last_opened.is_none() {
+            self.last_opened = Some(saved.clone());
+        }
+    }
+
+    /// If a tab's selection changed since the last call, the items now last open on each
+    /// tab, to save.
+    pub fn take_last_opened_change(&mut self) -> Option<LastOpened> {
+        let mut last = self.last_opened.clone()?;
+        let mut changed = false;
+        for kind in ArsenalKind::ALL {
+            if let Some(selected) = &self.page(kind).selected
+                && last.get(kind) != Some(selected.as_str())
+            {
+                last.set(kind, selected);
+                changed = true;
+            }
+        }
+        if !changed {
+            return None;
+        }
+        self.last_opened = Some(last.clone());
+        Some(last)
+    }
+
+    /// A tab shown with nothing selected opens on the item last open on it, or on the
+    /// first item of its list if there's none (or it's no longer listed, or the "Show"
+    /// setting hides it).
+    fn open_remembered(&mut self, kind: ArsenalKind, tasks: &Tasks) {
+        let page = self.page(kind);
+        if self.pending.is_some() || page.selected.is_some() || !page.has_list() {
+            return;
+        }
+        let Some(last) = &self.last_opened else {
+            return;
+        };
+        let remembered = last.get(kind);
+        if remembered.is_some_and(|name| !page.is_listed(name)) && !self.recipes_listed {
+            // It may be a weapon or non-Prime, which come with the recipes: wait for them.
+            return;
+        }
+        let name = remembered
+            .filter(|name| page.is_shown(name, &self.list_settings))
+            .map(str::to_owned)
+            .or_else(|| page.first_listed(&self.list_settings));
+        if let Some(name) = name {
+            self.page_mut(kind).select(&name, tasks);
+        }
     }
 
     /// Recompute the open plans, e.g. after preferences or data changed.
@@ -151,7 +215,7 @@ impl ArsenalPage {
 
     /// Nothing loading or waiting to be opened (used by the debug screenshot).
     pub fn is_settled(&self) -> bool {
-        let pages_settled = PrimeKind::ALL
+        let pages_settled = ArsenalKind::ALL
             .iter()
             .all(|kind| self.page(*kind).is_settled());
         self.pending.is_none() && pages_settled
@@ -166,8 +230,9 @@ impl ArsenalPage {
         chances: &mut ChanceSettings,
     ) -> Option<Nav> {
         tabs::tab_bar(ui, "arsenal_tabs", &mut self.current_tab);
-        let mut settings = self.list_settings;
         let current = self.current_tab;
+        self.open_remembered(current, tasks);
+        let mut settings = self.list_settings;
         let nav = self
             .page_mut(current)
             .show(ui, tasks, chances, &mut settings);

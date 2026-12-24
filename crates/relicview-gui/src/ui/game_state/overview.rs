@@ -6,43 +6,69 @@ use eframe::egui::{self, RichText};
 use jiff::Timestamp;
 use relicview_core::worldstate::{GameEvent, WorldState};
 
-use super::{ends, none_now, section, when};
+use super::{ends, none_now, section, two_columns, when_text};
 use crate::ui::format;
+use crate::ui::theme::{self, ColorRole};
 
 pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
-    resets(ui, state, now);
-    also_this_week(ui, state);
-    cycles(ui, state, now);
-    events(ui, state, now);
-    if !state.boosters.is_empty() {
-        boosters(ui, state, now);
-    }
-    if !state.acolytes.is_empty() {
-        acolytes(ui, state);
-    }
-    if let Some(construction) = state.construction {
-        section(ui, "Fomorian and Razorback", |ui| {
-            ui.weak("When one reaches 100%, its attack opens on the star chart.");
-            for (name, progress) in [
-                ("Grineer Fomorian", construction.fomorian),
-                ("Corpus Razorback Armada", construction.razorback),
-            ] {
-                if let Some(progress) = progress {
-                    ui.horizontal(|ui| {
-                        ui.add_sized([180.0, 18.0], egui::Label::new(name));
-                        ui.add(
-                            egui::ProgressBar::new((progress / 100.0) as f32)
-                                .desired_width(240.0)
-                                .text(format!("{progress:.1}%")),
-                        );
-                    });
-                }
+    two_columns(
+        ui,
+        |ui| {
+            resets(ui, state, now);
+            also_this_week(ui, state);
+        },
+        |ui| {
+            cycles(ui, state, now);
+            construction(ui, state);
+        },
+    );
+    two_columns(
+        ui,
+        |ui| events(ui, state, now),
+        |ui| {
+            if !state.boosters.is_empty() {
+                boosters(ui, state, now);
             }
-        });
-    }
+            if !state.acolytes.is_empty() {
+                acolytes(ui, state);
+            }
+        },
+    );
     if !state.news.is_empty() {
         news(ui, state);
     }
+}
+
+/// The Fomorian's and Razorback's build-up, each bar in its faction's color.
+fn construction(ui: &mut egui::Ui, state: &WorldState) {
+    let Some(construction) = state.construction else {
+        return;
+    };
+    section(ui, "Fomorian and Razorback", |ui| {
+        ui.weak("When one reaches 100%, its attack opens on the star chart.");
+        ui.add_space(4.0);
+        for (name, faction, progress) in [
+            ("Grineer Fomorian", "Grineer", construction.fomorian),
+            ("Corpus Razorback Armada", "Corpus", construction.razorback),
+        ] {
+            let Some(progress) = progress else {
+                continue;
+            };
+            let color = theme::faction(ui, faction).unwrap_or(theme::color(ui, ColorRole::Accent));
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [180.0, 18.0],
+                    egui::Label::new(RichText::new(name).color(color)),
+                );
+                ui.add(
+                    egui::ProgressBar::new((progress / 100.0) as f32)
+                        .desired_width(ui.available_width().min(260.0))
+                        .fill(color.gamma_multiply(0.75))
+                        .text(RichText::new(format!("{progress:.1}%")).strong()),
+                );
+            });
+        }
+    });
 }
 
 fn resets(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
@@ -53,7 +79,7 @@ fn resets(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
             }
             ui.horizontal_wrapped(|ui| {
                 ui.strong(reset.name);
-                ui.label(when(reset.at, now));
+                ui.label(when_text(ui, "", reset.at, now));
             });
             ui.weak(&reset.detail);
         }
@@ -69,11 +95,18 @@ fn also_this_week(ui: &mut egui::Ui, state: &WorldState) {
         return;
     }
     section(ui, "Also this week", |ui| {
+        let accent = theme::color(ui, ColorRole::Heading);
         if let Some(planet) = &extras.clan_bonus_planet {
-            ui.label(format!("Clan weekly initiative bonus planet: {planet}"));
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Clan weekly initiative bonus planet:");
+                ui.label(RichText::new(planet).strong().color(accent));
+            });
         }
         if let Some(target) = &extras.simaris_target {
-            ui.label(format!("Cephalon Simaris's Synthesis target: {target}"));
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Cephalon Simaris's Synthesis target:");
+                ui.label(RichText::new(target).strong().color(accent));
+            });
         }
     });
 }
@@ -86,8 +119,7 @@ fn cycles(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
         }
         egui::Grid::new("cycles")
             .num_columns(3)
-            .min_col_width(130.0)
-            .spacing([24.0, 8.0])
+            .spacing([20.0, 8.0])
             .striped(true)
             .show(ui, |ui| {
                 for cycle in &state.cycles {
@@ -95,16 +127,35 @@ fn cycles(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
                         continue;
                     };
                     ui.vertical(|ui| {
-                        ui.strong(cycle.kind.place());
-                        ui.weak(cycle.kind.subtitle());
+                        // One line each, even in a narrow column.
+                        ui.add(
+                            egui::Label::new(RichText::new(cycle.kind.place()).strong()).extend(),
+                        );
+                        ui.add(
+                            egui::Label::new(RichText::new(cycle.kind.subtitle()).weak()).extend(),
+                        );
                     });
-                    ui.label(RichText::new(current.state).strong().size(16.0));
-                    ui.label(format!(
-                        "{} at {} · in {}",
-                        current.next,
-                        format::local_clock(current.ends),
-                        format::countdown(now, current.ends)
-                    ));
+                    let state_color = theme::cycle_state(ui, current.state)
+                        .unwrap_or(theme::color(ui, ColorRole::Heading));
+                    ui.label(
+                        RichText::new(current.state)
+                            .strong()
+                            .size(16.0)
+                            .color(state_color),
+                    );
+                    let next_color = theme::cycle_state(ui, current.next)
+                        .unwrap_or(theme::color(ui, ColorRole::Text));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new(current.next).color(next_color));
+                        ui.weak(format!("at {} ·", format::local_clock(current.ends)));
+                        let countdown = format!("in {}", format::countdown(now, current.ends));
+                        ui.label(RichText::new(countdown).color(theme::countdown(
+                            ui,
+                            now,
+                            current.ends,
+                        )));
+                    });
                     ui.end_row();
                 }
             });
@@ -146,7 +197,7 @@ fn show_event(ui: &mut egui::Ui, event: &GameEvent, now: Timestamp) {
         ui.label(format!("Rewards: {}", event.rewards.join(", ")));
     }
     if event.expiry.is_some() {
-        ui.weak(ends(event.expiry, now));
+        ui.label(ends(ui, event.expiry, now));
     }
 }
 
@@ -154,8 +205,12 @@ fn boosters(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
     section(ui, "Boosters", |ui| {
         for booster in &state.boosters {
             ui.horizontal_wrapped(|ui| {
-                ui.strong(&booster.description);
-                ui.weak(ends(booster.expiry, now));
+                ui.label(
+                    RichText::new(&booster.description)
+                        .strong()
+                        .color(theme::color(ui, ColorRole::Good)),
+                );
+                ui.label(ends(ui, booster.expiry, now));
             });
         }
     });
@@ -170,7 +225,10 @@ fn acolytes(ui: &mut egui::Ui, state: &WorldState) {
                     ui.label(format!("{health:.0}% health"));
                 }
                 match (&acolyte.last_seen, acolyte.discovered) {
-                    (Some(place), true) => ui.label(format!("Found at {place}")),
+                    (Some(place), true) => ui.label(
+                        RichText::new(format!("Found at {place}"))
+                            .color(theme::color(ui, ColorRole::Good)),
+                    ),
                     (Some(place), false) => ui.weak(format!("Last seen at {place}")),
                     (None, _) => ui.weak("Not found yet"),
                 };

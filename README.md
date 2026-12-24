@@ -9,8 +9,9 @@ quick lookups and scripting.
 
 ## What it does
 
-- **Arsenal.** The Arsenal tab has a sub-tab for each kind of Prime: **Warframes**,
-  **Primary**, **Secondary** and **Melee**. For each part of a Prime (Blueprint,
+- **Arsenal.** The Arsenal tab has a sub-tab for each kind of warframe and weapon:
+  **Warframes**, **Primary**, **Secondary** and **Melee**. Each lists the Primes first,
+  then every non-Prime (see **Non-Primes** below). For each part of a Prime (Blueprint,
   Neuroptics, Chassis and Systems for a warframe; Barrel, Receiver, Stock, Blade, Handle
   and the like for a weapon), see:
   - every relic containing it, with the part's rarity and drop chance at your chosen
@@ -26,6 +27,27 @@ quick lookups and scripting.
   downloaded with the crafting recipes, so the weapon tabs fill in once those are
   downloaded. Prime sentinels and their weapons, arch-guns, archwings and Kubrow collars
   aren't covered.
+- **Non-Primes.** Below the Primes, each Arsenal tab lists every other warframe and
+  weapon in Digital Extremes' game data, in two groups:
+  - **Non-Prime**: at least one part is in the drop tables. Each part shows its
+    **ideal** source (the most likely place to get it), the **preferred** one (the most
+    likely mission of your preferred mission types), and **Where it drops**: every
+    mission reward, bounty stage (Cetus, Orb Vallis, Cambion Drift, the Zariman, the
+    Sanctum Anatomica, Höllvania), enemy, key mission, special mission (Arbitrations, the
+    Kuva Flood, ...) and Sortie reward that can give it, most likely first.
+  - **No drop data yet**: none of its parts are in the drop tables. These come from
+    places the tables don't cover, such as the Market, quests, the Clan Dojo, syndicates
+    and other vendors.
+
+  The **Show** dropdown above the list picks **All** (the default), only **Primes** or
+  only **Non-Primes**; the headings of the groups it hides go too. **Hide vaulted** and
+  **Sort** only apply to Primes, so they're grayed out while only non-Primes show.
+
+  Each Arsenal tab remembers what was last open on it, also after a restart, and opens
+  on it again (the first item of its list if nothing has been opened there yet).
+
+  Every non-Prime page also shows what each part takes to build, like a Prime's. A few
+  items have no recipe in the game data (Lex, for one); their page says so.
 - **Relic pages.** Browse every relic: everything it can drop with the chance at each
   refinement (Intact, Exceptional, Flawless, Radiant), whether it's vaulted, the ideal
   and preferred mission, and every mission that drops it. Relics and Prime parts link
@@ -117,9 +139,15 @@ quick lookups and scripting.
   mission type that drops relics, with links to the [Warframe wiki](https://wiki.warframe.com/w/Mission_Rewards)
   pages they come from. Where the wiki doesn't say what decides a rotation (some
   Assassination, Skirmish and Circuit tables), RelicView says so rather than guessing.
-- **Theme.** Switch between dark and light mode in Settings, and pick your own Prime
-  Resurgence and Prime Legends highlight colors as hex codes (e.g. `#F2C254`), or leave
-  them on **Automatic** for a gold and a cyan that suit the theme.
+- **Appearance.** Rounded cards, a sidebar where each page has its own color, and
+  color for emphasis throughout: relic tiers and reward rarities, enemy factions, day
+  and night, drop chances, prices, the ideal and preferred missions, vaulted items, and
+  countdowns that turn orange in their last hour. Switch between dark and light mode in
+  Settings → Appearance, where every one of these colors (42 in all, from the page
+  background to each faction) can be changed with a color picker or a hex code (e.g.
+  `#F2C254`). Each has a built-in color for dark and for light mode; **Reset** goes back
+  to it, and **Reset all colors** resets them all. Wide windows show the Game state's
+  Overview, Missions and Traders tabs in two columns.
 - **Back and Forward.** Like a web browser, RelicView remembers where you've been: every
   page, sub-tab and selected Prime, relic or resource. Go back and forward with the
   arrows at the top of the sidebar, **Alt+←** and **Alt+→**, your mouse's side buttons,
@@ -144,8 +172,10 @@ chance the reward is the relic, times the chance of the part when the relic is o
 Intact. Ties go to the faster reward: end of mission first, then rotation A, B, C.
 Hover over a result in the app to see the breakdown and what the rotation takes.
 
-Not yet included: how long each rotation takes, bounty rewards (Cetus, Cambion Drift),
-and event-only nodes.
+A non-Prime's parts are ranked by their own chance: per reward for missions, bounty
+stages and the like, per kill for an enemy. Ties go to the earlier rotation.
+
+Not yet included: how long each rotation takes, and event-only nodes.
 
 ## Safe to use alongside the game
 
@@ -198,12 +228,13 @@ The portable Windows zip and a Linux copy run from its extracted folder show a l
 the release page instead.
 
 Start RelicView from your app menu, or from a terminal to open it straight on a warframe
-or weapon: `relicview --warframe volt` or `relicview --weapon braton`.
+or weapon: `relicview --warframe "volt prime"` or `relicview --weapon braton`. Names
+ignore case, and a Prime needs its " Prime": `--warframe volt` opens the non-Prime Volt.
 
 On first launch RelicView downloads the drop tables (a few seconds). Then:
 
 1. Open **Settings** and check the mission types you like to run.
-2. Open **Arsenal** and pick a Prime, or **Relics** and pick a relic.
+2. Open **Arsenal** and pick a warframe or weapon, or **Relics** and pick a relic.
 
 The sidebar collapses to icons with the ☰ button at its top; the icons still switch
 pages, and the choice is remembered.
@@ -214,12 +245,13 @@ pages, and the choice is remembered.
 messages to stderr, so it can be piped (`--json` for machine-readable output).
 
 ```
-relicview-cli warframe volt              # parts, relics, ideal and preferred missions
-relicview-cli warframe volt --refinement radiant --players 1   # override saved choices
-relicview-cli warframe volt --json
-relicview-cli warframes --farmable       # list Prime warframes (omit --farmable to include vaulted)
-relicview-cli weapon "nami skyla"        # the same for a Prime weapon (--json, --players too)
-relicview-cli weapons --kind melee       # list Prime weapons (primary, secondary, melee; all if omitted)
+relicview-cli warframe "volt prime"      # parts, relics, ideal and preferred missions
+relicview-cli warframe "volt prime" --refinement radiant --players 1   # override saved choices
+relicview-cli warframe "volt prime" --json
+relicview-cli warframe ash               # a non-Prime: where each part drops
+relicview-cli warframes --farmable       # list warframes (omit --farmable to include vaulted Primes and those with no drop data)
+relicview-cli weapon "nami skyla prime"  # the same for a weapon (--json, --players too)
+relicview-cli weapons --kind melee       # list weapons (primary, secondary, melee; all if omitted)
 relicview-cli relic "Axi A6"             # relic contents and where to farm it
 relicview-cli relics --farmable          # list relics (omit --farmable to include vaulted)
 relicview-cli resurgence                 # current Prime Resurgence rotation (--json too)
@@ -248,7 +280,7 @@ Settings are layered; later layers override earlier ones:
    `--width`, `--height`, `--x`, `--y`, `--maximized`, `--warframe NAME`, `--weapon NAME`,
    `--relic NAME`, `--resource NAME`
 
-Your preferences (mission types, sidebar state, Hide vaulted, theme, layout, history size), the downloaded drop tables and the
+Your preferences (mission types, sidebar state, Hide vaulted, theme and colors, layout, history size), the downloaded drop tables and the
 cached Prime Resurgence rotation are stored in a local SQLite database:
 
 - Linux: `~/.local/share/relicview/relicview.db`

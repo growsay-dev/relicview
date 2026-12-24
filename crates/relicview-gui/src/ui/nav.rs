@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align2, FontId, Rect, Sense, pos2, vec2};
 
 use super::icons::{self, Icon};
+use super::theme::{self, ColorRole};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -34,6 +35,18 @@ impl Page {
             Page::Search => "Search",
             Page::Wiki => "Wiki",
             Page::Settings => "Settings",
+        }
+    }
+
+    /// The page's own color, for its icon and its highlight in the sidebar.
+    pub fn color_role(self) -> ColorRole {
+        match self {
+            Page::Arsenal => ColorRole::PageArsenal,
+            Page::Relics => ColorRole::PageRelics,
+            Page::GameState => ColorRole::PageGameState,
+            Page::Search => ColorRole::PageSearch,
+            Page::Wiki => ColorRole::PageWiki,
+            Page::Settings => ColorRole::PageSettings,
         }
     }
 
@@ -109,9 +122,8 @@ pub fn sidebar(
         ui,
         Icon::Menu,
         "RelicView",
-        false,
+        RowLook::Header,
         expansion,
-        true,
         header_width,
     );
     if header.clone().on_hover_text(tip).clicked() {
@@ -128,15 +140,11 @@ pub fn sidebar(
     ui.add_space((arrows_size.y + 2.0) * (1.0 - expansion) + 4.0);
 
     for page in Page::ALL {
-        let mut resp = row(
-            ui,
-            page.icon(),
-            page.label(),
-            page == current,
-            expansion,
-            false,
-            full_width,
-        );
+        let look = RowLook::Page {
+            color: theme::color(ui, page.color_role()),
+            selected: page == current,
+        };
+        let mut resp = row(ui, page.icon(), page.label(), look, expansion, full_width);
         if expansion < 0.5 {
             resp = resp.on_hover_text(page.label());
         }
@@ -193,44 +201,75 @@ fn history_button(ui: &mut egui::Ui, rect: Rect, icon: Icon, enabled: bool, tip:
     resp.clicked()
 }
 
+/// How a sidebar row looks.
+#[derive(Clone, Copy)]
+enum RowLook {
+    /// The "RelicView" row with the menu button.
+    Header,
+    /// A page, in its own color.
+    Page {
+        color: egui::Color32,
+        selected: bool,
+    },
+}
+
 /// One sidebar row, `width` wide: icon always, label when expanded. The whole row is the
-/// button.
+/// button. A page's icon is in its color; the open page also gets a tinted background and
+/// a bar in its color along the left edge.
 fn row(
     ui: &mut egui::Ui,
     icon: Icon,
     label: &str,
-    selected: bool,
+    look: RowLook,
     expansion: f32,
-    heading: bool,
     width: f32,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
     if !ui.is_rect_visible(rect) {
         return resp;
     }
-    let visuals = ui.style().interact_selectable(&resp, selected);
     let painter = ui.painter_at(rect);
-    if selected || resp.hovered() {
-        painter.rect_filled(rect.shrink2(vec2(4.0, 2.0)), 6.0, visuals.weak_bg_fill);
+    let text_color = theme::color(ui, ColorRole::Text);
+    let background = rect.shrink2(vec2(4.0, 2.0));
+    let (icon_color, label_color, heading) = match look {
+        RowLook::Header => (text_color, text_color, true),
+        RowLook::Page { color, selected } => {
+            if selected {
+                painter.rect_filled(background, 6.0, color.gamma_multiply(0.20));
+                let bar = Rect::from_min_size(
+                    background.left_top() + vec2(0.0, 5.0),
+                    vec2(3.0, background.height() - 10.0),
+                );
+                painter.rect_filled(bar, 2.0, color);
+            }
+            let label = if selected { color } else { text_color };
+            (color, label, false)
+        }
+    };
+    if resp.hovered() {
+        painter.rect_filled(background, 6.0, text_color.gamma_multiply(0.07));
     }
-    let color = visuals.fg_stroke.color;
     // Icon centered in the collapsed width, so it stays put while the panel animates.
     let icon_center = pos2(rect.left() + COLLAPSED_WIDTH / 2.0, rect.center().y);
     icons::paint(
         &painter,
         Rect::from_center_size(icon_center, vec2(ICON_SIZE, ICON_SIZE)),
         icon,
-        color,
+        icon_color,
     );
     if expansion > 0.3 {
         let alpha = ((expansion - 0.3) / 0.7).clamp(0.0, 1.0);
-        let size = if heading { 17.0 } else { 15.0 };
+        let font = if heading {
+            FontId::proportional(18.0)
+        } else {
+            FontId::proportional(15.0)
+        };
         painter.text(
             pos2(rect.left() + COLLAPSED_WIDTH, rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(size),
-            color.gamma_multiply(alpha),
+            font,
+            label_color.gamma_multiply(alpha),
         );
     }
     resp

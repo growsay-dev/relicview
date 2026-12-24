@@ -7,9 +7,10 @@
 //! names ("/Lotus/Types/Recipes/WarframeRecipes/VoltPrimeHelmetBlueprint"), and the
 //! other export files give those internal names their in-game names.
 //!
-//! Two other things from the export are kept with the recipes, since they're needed to
-//! suggest where to farm the resources: which names are resources (with their
-//! descriptions), and every mission's enemy levels (`ExportRegions`).
+//! Other things from the export are kept with the recipes: which names are resources
+//! (with their descriptions) and every mission's enemy levels (`ExportRegions`), to
+//! suggest where to farm the resources; and every warframe and weapon, for the Arsenal
+//! lists.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -18,11 +19,11 @@ use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{EnemyLevels, PartRecipe, PrimeKind};
+use crate::models::{ArsenalKind, EnemyLevels, PartRecipe};
 
 /// Bumped whenever what [`Recipes`] holds changes, so recipes saved by an older version
 /// are downloaded again. 0 means saved before this was added.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// Recipes of the blueprints RelicView shows, by blueprint name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -46,13 +47,24 @@ pub struct Recipes {
     /// `ExportWeapons`).
     #[serde(default)]
     pub weapons: Vec<PrimeWeapon>,
+    /// Every warframe and weapon that relics don't hold parts of: the non-Primes, and
+    /// the few Primes that never came from relics (see [`non_primes`]).
+    #[serde(default)]
+    pub non_primes: Vec<ArsenalItem>,
+}
+
+/// A warframe or weapon of the export, e.g. Ash, a warframe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArsenalItem {
+    pub name: String,
+    pub kind: ArsenalKind,
 }
 
 /// A Prime weapon, e.g. Braton Prime.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PrimeWeapon {
     pub name: String,
-    pub kind: PrimeKind,
+    pub kind: ArsenalKind,
     /// Internal name, e.g. "/Lotus/Weapons/Tenno/Rifle/BratonPrime".
     pub unique_name: String,
 }
@@ -78,11 +90,11 @@ pub struct Ingredient {
     /// In-game name, e.g. "Neurodes" or (for a whole warframe) "Volt Prime Neuroptics".
     pub name: String,
     pub count: u64,
-    /// It comes from relics itself, so it isn't a resource: a part ("Braton Prime
-    /// Barrel", or "Volt Prime Neuroptics" from its relic blueprint), or another Prime
-    /// (the two Bronco Primes in Akbronco Prime).
-    #[serde(default)]
-    pub from_relics: bool,
+    /// It's built or found itself, so it isn't a resource: a part ("Braton Prime
+    /// Barrel", or "Volt Prime Neuroptics" from its own blueprint), or another warframe
+    /// or weapon (the two Bronco Primes in Akbronco Prime).
+    #[serde(default, alias = "from_relics")]
+    pub not_a_resource: bool,
 }
 
 impl Recipes {
@@ -90,12 +102,16 @@ impl Recipes {
     ///
     /// - `recipes_json`: the `ExportRecipes` file.
     /// - `names`: internal name -> in-game name, from the other export files.
-    /// - `relic_items`: every item relics hold. Only those blueprints are kept (all of
-    ///   them would be over a megabyte), and it tells parts from resources.
+    /// - `relic_items`: every item relics hold. Their blueprints are kept, and it tells
+    ///   Prime parts from resources.
+    /// - `non_primes`: the warframes and weapons relics don't hold parts of. Their
+    ///   blueprints and their parts' blueprints are kept too. (All of them would be over
+    ///   a megabyte.)
     pub fn from_export(
         recipes_json: &str,
         names: &HashMap<String, String>,
         relic_items: &HashSet<String>,
+        non_primes: &[ArsenalItem],
         fetched: Timestamp,
     ) -> Result<Recipes> {
         #[derive(Deserialize)]
@@ -120,16 +136,19 @@ impl Recipes {
             item_count: u64,
         }
 
+        // Non-Primes are never resources. (Primes are told apart by `relic_items`.)
+        let arsenal_names: HashSet<&str> = non_primes.iter().map(|i| i.name.as_str()).collect();
         let file: File = serde_json::from_str(&without_control_characters(recipes_json))?;
-        let mut blueprints = BTreeMap::new();
+        // Every recipe with in-game names, by blueprint. A blueprint is named after what
+        // it builds: "Volt Prime Neuroptics" is built from the "Volt Prime Neuroptics
+        // Blueprint". When several recipes build the same thing, the first is kept.
+        let mut every_recipe: BTreeMap<String, Recipe> = BTreeMap::new();
         for raw in file.export_recipes {
-            // A blueprint is named after what it builds: "Volt Prime Neuroptics" is built
-            // from the "Volt Prime Neuroptics Blueprint".
             let Some(result) = names.get(&raw.result_type) else {
                 continue;
             };
             let blueprint = format!("{result} Blueprint");
-            if !relic_items.contains(&blueprint) || blueprints.contains_key(&blueprint) {
+            if every_recipe.contains_key(&blueprint) {
                 continue;
             }
             let mut ingredients: Vec<Ingredient> = Vec::new();
@@ -144,18 +163,40 @@ impl Recipes {
                 }
                 let from_relics = relic_items.contains(name)
                     || relic_items.contains(&format!("{name} Blueprint"));
+                // A part is named after what it's part of: "Ash Neuroptics" for Ash.
+                let is_part = name.starts_with(&format!("{result} "));
+                let not_a_resource =
+                    from_relics || is_part || arsenal_names.contains(name.as_str());
                 ingredients.push(Ingredient {
                     name: name.clone(),
                     count: raw_ingredient.item_count,
-                    from_relics,
+                    not_a_resource,
                 });
             }
             let recipe = Recipe {
                 credits: raw.build_price,
                 ingredients,
             };
-            blueprints.insert(blueprint, recipe);
+            every_recipe.insert(blueprint, recipe);
         }
+
+        // The blueprints worth keeping: relics' items, and each non-Prime's own and its
+        // parts'.
+        let mut wanted: HashSet<String> = relic_items.clone();
+        for item in non_primes {
+            let blueprint = format!("{} Blueprint", item.name);
+            let Some(recipe) = every_recipe.get(&blueprint) else {
+                continue;
+            };
+            for part in non_prime_parts(&item.name, recipe) {
+                wanted.insert(format!("{} Blueprint", part.name));
+            }
+            wanted.insert(blueprint);
+        }
+        let blueprints = every_recipe
+            .into_iter()
+            .filter(|(blueprint, _)| wanted.contains(blueprint))
+            .collect();
         Ok(Recipes {
             format: FORMAT,
             fetched,
@@ -163,15 +204,76 @@ impl Recipes {
             resources: BTreeMap::new(),
             node_levels: Vec::new(),
             weapons: Vec::new(),
+            non_primes: non_primes.to_vec(),
         })
+    }
+}
+
+/// The parts a non-Prime's own blueprint (`main_recipe`) lists, e.g. Ash Neuroptics,
+/// Chassis and Systems for Ash: the ingredients named after it. Other warframes or
+/// weapons it's built from (two Boltos for Akbolto) aren't parts.
+pub fn non_prime_parts<'a>(name: &str, main_recipe: &'a Recipe) -> Vec<&'a Ingredient> {
+    let prefix = format!("{name} ");
+    main_recipe
+        .ingredients
+        .iter()
+        .filter(|i| i.not_a_resource && i.name.starts_with(&prefix))
+        .collect()
+}
+
+/// Every warframe and weapon in the export files that relics don't hold parts of (whose
+/// blueprint isn't in `relic_items`), in the export's order, each once.
+///
+/// Warframes are `ExportWarframes`' "Suits". Weapons are `ExportWeapons`' primary,
+/// secondary and melee weapons ([`weapon_kind`]) that go in that Arsenal slot: the files
+/// also list companions' and vehicles' weapons, and the parts of modular weapons, under
+/// the same categories.
+pub fn non_primes(
+    warframes: &[ExportItem],
+    weapons: &[ExportItem],
+    relic_items: &HashSet<String>,
+) -> Vec<ArsenalItem> {
+    let warframes = warframes
+        .iter()
+        .filter(|w| w.product_category.as_deref() == Some("Suits"))
+        .map(|w| (w, ArsenalKind::Warframe));
+    let weapons = weapons.iter().filter_map(|w| {
+        let kind = weapon_kind(w.product_category.as_deref()?)?;
+        (w.slot.is_some() && w.slot == weapon_slot(kind)).then_some((w, kind))
+    });
+    let mut found: Vec<ArsenalItem> = Vec::new();
+    for (item, kind) in warframes.chain(weapons) {
+        let from_relics = relic_items.contains(&format!("{} Blueprint", item.name));
+        let seen = found.iter().any(|f| f.name == item.name);
+        if !from_relics && !seen {
+            found.push(ArsenalItem {
+                name: item.name.clone(),
+                kind,
+            });
+        }
+    }
+    found
+}
+
+/// `ExportWeapons`' slot number for a kind of weapon: 1 for primary weapons, 0 for
+/// secondary and 5 for melee. `None` for warframes, which aren't in that file.
+fn weapon_slot(kind: ArsenalKind) -> Option<u32> {
+    match kind {
+        ArsenalKind::Primary => Some(1),
+        ArsenalKind::Secondary => Some(0),
+        ArsenalKind::Melee => Some(5),
+        ArsenalKind::Warframe => None,
     }
 }
 
 impl Recipe {
     /// The ingredients that are resources: not parts or other Primes (see
-    /// [`Ingredient::from_relics`]).
+    /// [`Ingredient::not_a_resource`]).
     pub fn resource_ingredients(&self) -> Vec<&Ingredient> {
-        self.ingredients.iter().filter(|i| !i.from_relics).collect()
+        self.ingredients
+            .iter()
+            .filter(|i| !i.not_a_resource)
+            .collect()
     }
 }
 
@@ -184,7 +286,7 @@ pub fn add_up(part_recipes: &[&PartRecipe]) -> Option<PartRecipe> {
     let mut total = PartRecipe {
         credits: 0,
         resources: Vec::new(),
-        other_primes: Vec::new(),
+        other_items: Vec::new(),
     };
     for recipe in part_recipes {
         total.credits += recipe.credits;
@@ -194,10 +296,10 @@ pub fn add_up(part_recipes: &[&PartRecipe]) -> Option<PartRecipe> {
                 None => total.resources.push(need.clone()),
             }
         }
-        for prime in &recipe.other_primes {
-            match total.other_primes.iter_mut().find(|t| t.name == prime.name) {
+        for prime in &recipe.other_items {
+            match total.other_items.iter_mut().find(|t| t.name == prime.name) {
                 Some(same) => same.count += prime.count,
-                None => total.other_primes.push(prime.clone()),
+                None => total.other_items.push(prime.clone()),
             }
         }
     }
@@ -217,16 +319,20 @@ pub struct ExportItem {
     /// What kind of item it is in `ExportWeapons`, e.g. "LongGuns".
     #[serde(default)]
     pub product_category: Option<String>,
+    /// Which Arsenal slot a weapon goes in (see `weapon_slot`). Companion and vehicle
+    /// weapons have none.
+    #[serde(default)]
+    pub slot: Option<u32>,
 }
 
 /// The Arsenal tab for a weapon of `ExportWeapons` category `category`: "LongGuns" are
 /// primary weapons, "Pistols" secondary ones. `None` for the rest (arch-guns, sentinel
 /// weapons, ...).
-pub fn weapon_kind(category: &str) -> Option<PrimeKind> {
+pub fn weapon_kind(category: &str) -> Option<ArsenalKind> {
     match category {
-        "LongGuns" => Some(PrimeKind::Primary),
-        "Pistols" => Some(PrimeKind::Secondary),
-        "Melee" => Some(PrimeKind::Melee),
+        "LongGuns" => Some(ArsenalKind::Primary),
+        "Pistols" => Some(ArsenalKind::Secondary),
+        "Melee" => Some(ArsenalKind::Melee),
         _ => None,
     }
 }
@@ -312,9 +418,14 @@ mod tests {
         .map(|(a, b)| (a.to_owned(), b.to_owned()))
         .collect();
         let relic_items = HashSet::from(["Volt Prime Neuroptics Blueprint".to_owned()]);
-        let recipes =
-            Recipes::from_export(recipes_json, &names, &relic_items, Timestamp::UNIX_EPOCH)
-                .unwrap();
+        let recipes = Recipes::from_export(
+            recipes_json,
+            &names,
+            &relic_items,
+            &[],
+            Timestamp::UNIX_EPOCH,
+        )
+        .unwrap();
         assert_eq!(
             recipes.blueprints.len(),
             1,
@@ -327,7 +438,7 @@ mod tests {
             [Ingredient {
                 name: "Neurodes".into(),
                 count: 2,
-                from_relics: false,
+                not_a_resource: false,
             }],
             "unknown ingredients are left out"
         );
@@ -362,14 +473,19 @@ mod tests {
         .into_iter()
         .map(str::to_owned)
         .collect();
-        let recipes =
-            Recipes::from_export(recipes_json, &names, &relic_items, Timestamp::UNIX_EPOCH)
-                .unwrap();
+        let recipes = Recipes::from_export(
+            recipes_json,
+            &names,
+            &relic_items,
+            &[],
+            Timestamp::UNIX_EPOCH,
+        )
+        .unwrap();
         let akbronco = &recipes.blueprints["Akbronco Prime Blueprint"];
         let ingredients: Vec<(&str, u64, bool)> = akbronco
             .ingredients
             .iter()
-            .map(|i| (i.name.as_str(), i.count, i.from_relics))
+            .map(|i| (i.name.as_str(), i.count, i.not_a_resource))
             .collect();
         assert_eq!(
             ingredients,
@@ -385,7 +501,7 @@ mod tests {
             .map(|i| i.name.as_str())
             .collect();
         assert_eq!(resources, ["Orokin Cell"]);
-        assert_eq!(weapon_kind("Pistols"), Some(PrimeKind::Secondary));
+        assert_eq!(weapon_kind("Pistols"), Some(ArsenalKind::Secondary));
         assert_eq!(weapon_kind("SpaceGuns"), None);
     }
 
@@ -412,12 +528,12 @@ mod tests {
         let neuroptics = PartRecipe {
             credits: 15_000,
             resources: vec![need("Alloy Plate", 150), need("Neurodes", 2)],
-            other_primes: Vec::new(),
+            other_items: Vec::new(),
         };
         let chassis = PartRecipe {
             credits: 15_000,
             resources: vec![need("Rubedo", 500), need("Alloy Plate", 200)],
-            other_primes: Vec::new(),
+            other_items: Vec::new(),
         };
         let total = add_up(&[&neuroptics, &chassis]).unwrap();
         assert_eq!(total.credits, 30_000);
@@ -447,5 +563,100 @@ mod tests {
                 levels: EnemyLevels { min: 20, max: 25 },
             }]
         );
+    }
+
+    fn export_item(name: &str, category: &str, slot: Option<u32>) -> ExportItem {
+        ExportItem {
+            unique_name: format!("/{name}"),
+            name: name.to_owned(),
+            description: None,
+            product_category: Some(category.to_owned()),
+            slot,
+        }
+    }
+
+    #[test]
+    fn lists_every_warframe_and_weapon_relics_dont_hold() {
+        let warframes = [
+            export_item("Ash", "Suits", None),
+            export_item("Volt Prime", "Suits", None),
+            export_item("Itzal", "SpaceSuits", None),
+        ];
+        let weapons = [
+            export_item("Braton", "LongGuns", Some(1)),
+            export_item("Lex", "Pistols", Some(0)),
+            export_item("Skana", "Melee", Some(5)),
+            // A companion's weapon and a kitgun part, under the same categories.
+            export_item("Deth Machine Rifle", "LongGuns", None),
+            export_item("Gaze", "Pistols", None),
+            export_item("Braton Prime", "LongGuns", Some(1)),
+            export_item("Braton", "LongGuns", Some(1)),
+        ];
+        let relic_items = HashSet::from([
+            "Volt Prime Blueprint".to_owned(),
+            "Braton Prime Blueprint".to_owned(),
+        ]);
+        let found = non_primes(&warframes, &weapons, &relic_items);
+        let names: Vec<(&str, ArsenalKind)> =
+            found.iter().map(|i| (i.name.as_str(), i.kind)).collect();
+        assert_eq!(
+            names,
+            [
+                ("Ash", ArsenalKind::Warframe),
+                ("Braton", ArsenalKind::Primary),
+                ("Lex", ArsenalKind::Secondary),
+                ("Skana", ArsenalKind::Melee),
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_a_non_primes_blueprints_and_finds_its_parts() {
+        let recipes_json = "{\"ExportRecipes\": [
+          {\"uniqueName\": \"/R/AshBlueprint\", \"resultType\": \"/W/Ash\",
+           \"buildPrice\": 25000, \"ingredients\": [
+             {\"ItemType\": \"/C/AshHelmet\", \"ItemCount\": 1},
+             {\"ItemType\": \"/M/OrokinCell\", \"ItemCount\": 1}]},
+          {\"uniqueName\": \"/R/AshHelmetBlueprint\", \"resultType\": \"/C/AshHelmet\",
+           \"buildPrice\": 15000, \"ingredients\": [
+             {\"ItemType\": \"/M/Neurode\", \"ItemCount\": 1}]},
+          {\"uniqueName\": \"/R/OrokinCellBlueprint\", \"resultType\": \"/M/OrokinCell\",
+           \"buildPrice\": 1, \"ingredients\": []}
+        ]}";
+        let names: HashMap<String, String> = [
+            ("/W/Ash", "Ash"),
+            ("/C/AshHelmet", "Ash Neuroptics"),
+            ("/M/OrokinCell", "Orokin Cell"),
+            ("/M/Neurode", "Neurodes"),
+        ]
+        .into_iter()
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        .collect();
+        let ash = ArsenalItem {
+            name: "Ash".into(),
+            kind: ArsenalKind::Warframe,
+        };
+        let recipes = Recipes::from_export(
+            recipes_json,
+            &names,
+            &HashSet::new(),
+            &[ash],
+            Timestamp::UNIX_EPOCH,
+        )
+        .unwrap();
+        let kept: Vec<&str> = recipes.blueprints.keys().map(String::as_str).collect();
+        assert_eq!(kept, ["Ash Blueprint", "Ash Neuroptics Blueprint"]);
+        let main = &recipes.blueprints["Ash Blueprint"];
+        let parts: Vec<&str> = non_prime_parts("Ash", main)
+            .into_iter()
+            .map(|i| i.name.as_str())
+            .collect();
+        assert_eq!(parts, ["Ash Neuroptics"]);
+        let resources: Vec<&str> = main
+            .resource_ingredients()
+            .into_iter()
+            .map(|i| i.name.as_str())
+            .collect();
+        assert_eq!(resources, ["Orokin Cell"]);
     }
 }

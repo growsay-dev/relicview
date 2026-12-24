@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, RichText};
 use relicview_core::plan::{part_label, prime_of_part};
 use relicview_core::{
-    ChanceSettings, ListOrder, PrimeKind, Refinement, RelicDetail, RelicSummary, Resurgence,
+    ArsenalKind, ChanceSettings, ListOrder, MissionOption, Refinement, RelicDetail, RelicSummary,
+    Resurgence,
 };
 
 use super::chance_picker;
@@ -15,7 +16,7 @@ use super::list_order::{self, SourceGroup};
 use super::nav::Nav;
 use super::sections;
 use super::tasks::Tasks;
-use super::theme;
+use super::theme::{self, ColorRole};
 
 /// Shown for Prime Legends relics (see `relicview_core::plan::PRIME_LEGENDS_PLANET`).
 const PRIME_LEGENDS_NOTE: &str = "Prime Legends relic: it drops on Perita.";
@@ -144,7 +145,7 @@ impl RelicsPage {
         &mut self,
         ui: &mut egui::Ui,
         tasks: &Tasks,
-        primes: &BTreeMap<String, PrimeKind>,
+        primes: &BTreeMap<String, ArsenalKind>,
         chances: &mut ChanceSettings,
     ) -> Option<Nav> {
         egui::Panel::left("relic_list")
@@ -161,7 +162,9 @@ impl RelicsPage {
         ui.add_space(6.0);
         ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter relics"));
         ui.checkbox(&mut self.hide_vaulted, "Hide vaulted");
-        list_order::sort_dropdown(ui, "relics", &mut self.order);
+        list_order::dropdown_grid(ui, "relics", |ui| {
+            list_order::sort_row(ui, "relics", &mut self.order, true);
+        });
         ui.add_space(4.0);
         let filter = self.filter.trim().to_lowercase();
         let matches = |name: &str| name.to_lowercase().contains(&filter);
@@ -202,7 +205,7 @@ impl RelicsPage {
                     let selected = self.selected.as_deref() == Some(entry.name);
                     let text = entry
                         .group
-                        .styled_name(ui, entry.name)
+                        .list_name(ui, entry.name, selected)
                         .size(ICON_ROW_TEXT_SIZE);
                     let resp = ui
                         .horizontal(|ui| {
@@ -242,7 +245,7 @@ impl RelicsPage {
         &self,
         ui: &mut egui::Ui,
         tasks: &Tasks,
-        primes: &BTreeMap<String, PrimeKind>,
+        primes: &BTreeMap<String, ArsenalKind>,
         chances: &mut ChanceSettings,
     ) -> Option<Nav> {
         let Some(name) = &self.selected else {
@@ -259,13 +262,19 @@ impl RelicsPage {
         ui.horizontal(|ui| {
             let icon = images::relic_icon_name(name, chances.refinement);
             images::show(ui, &tasks.images, icon.as_deref(), HEADING_ICON_SIZE);
-            ui.heading(group.styled_name(ui, name).size(HEADING_TEXT_SIZE));
+            let title = group.styled_name(ui, name).size(HEADING_TEXT_SIZE).strong();
+            let title = match (group, theme::tier(ui, name)) {
+                (SourceGroup::Standard, Some(tier_color)) => title.color(tier_color),
+                _ => title,
+            };
+            ui.label(title);
             if let Some(d) = self.detail.as_ref().filter(|d| &d.relic == name) {
                 if d.vaulted {
-                    ui.weak("Vaulted")
+                    theme::badge(ui, "Vaulted", theme::color(ui, ColorRole::Bad))
                         .on_hover_text("No current mission drops this relic.");
                 } else {
-                    ui.label(format!("Farmable from {} missions", d.sources.len()));
+                    let farmable = format!("Farmable from {} missions", d.sources.len());
+                    theme::badge(ui, &farmable, theme::color(ui, ColorRole::Good));
                 }
             }
             if self.loading {
@@ -298,29 +307,25 @@ impl RelicsPage {
                 if !d.vaulted {
                     egui::Grid::new("relic_best")
                         .num_columns(2)
-                        .spacing([12.0, 2.0])
+                        .spacing([12.0, 4.0])
                         .show(ui, |ui| {
-                            ui.strong("Ideal");
+                            ui.label(
+                                RichText::new("Ideal")
+                                    .strong()
+                                    .color(theme::color(ui, ColorRole::Good)),
+                            );
                             match &d.ideal {
-                                Some(m) => ui
-                                    .label(format!(
-                                        "{} ({} per reward)",
-                                        format::mission(m),
-                                        format::percent(m.relic_chance)
-                                    ))
-                                    .on_hover_text(format::mission_hint(m)),
+                                Some(m) => mission_with_chance(ui, m),
                                 None => ui.weak("—"),
                             };
                             ui.end_row();
-                            ui.strong("Preferred");
+                            ui.label(
+                                RichText::new("Preferred")
+                                    .strong()
+                                    .color(theme::color(ui, ColorRole::Link)),
+                            );
                             match &d.preferred {
-                                Some(m) => ui
-                                    .label(format!(
-                                        "{} ({} per reward)",
-                                        format::mission(m),
-                                        format::percent(m.relic_chance)
-                                    ))
-                                    .on_hover_text(format::mission_hint(m)),
+                                Some(m) => mission_with_chance(ui, m),
                                 None if d.preferred_types.is_empty() => {
                                     ui.weak("Set preferred mission types in Settings.")
                                 }
@@ -330,19 +335,19 @@ impl RelicsPage {
                             };
                             ui.end_row();
                         });
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                 }
 
-                ui.group(|ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new("Contents").size(17.0).strong());
+                theme::card(ui, |ui| {
+                    ui.label(theme::card_title(ui, "Contents"));
                     ui.weak(format!(
                         "{} {} is highlighted.",
                         chance_picker::squad_note(d.chances.players()),
                         d.chances.refinement
                     ));
                     let chosen = d.chances.refinement;
-                    let highlight = ui.visuals().selection.stroke.color;
+                    let accent = theme::color(ui, ColorRole::Accent);
+                    let chance_color = theme::color(ui, ColorRole::Chance);
                     egui::Grid::new("relic_contents")
                         .striped(true)
                         // As tall as the icons, so every cell is centered beside them.
@@ -355,11 +360,10 @@ impl RelicsPage {
                             ui.strong("Item");
                             ui.strong("Rarity");
                             for refinement in Refinement::ALL {
-                                let header = RichText::new(refinement.name()).strong();
                                 if refinement == chosen {
-                                    ui.label(header.color(highlight));
+                                    theme::badge(ui, refinement.name(), accent);
                                 } else {
-                                    ui.label(header);
+                                    ui.strong(refinement.name());
                                 }
                             }
                             ui.end_row();
@@ -367,16 +371,21 @@ impl RelicsPage {
                                 if let Some(clicked) = item_cells(ui, tasks, &item.item, primes) {
                                     nav = Some(clicked);
                                 }
-                                ui.label(&item.rarity);
+                                match theme::rarity(ui, &item.rarity) {
+                                    Some(color) => {
+                                        ui.label(RichText::new(&item.rarity).color(color))
+                                    }
+                                    None => ui.label(&item.rarity),
+                                };
                                 for refinement in Refinement::ALL {
                                     let chance = item.chances[refinement.index()];
                                     let text = RichText::new(
                                         chance.map(format::percent).unwrap_or_else(|| "-".into()),
                                     );
                                     if refinement == chosen {
-                                        ui.label(text.color(highlight).strong());
+                                        ui.label(text.color(chance_color).strong());
                                     } else {
-                                        ui.label(text);
+                                        ui.label(text.weak());
                                     }
                                 }
                                 ui.end_row();
@@ -385,12 +394,9 @@ impl RelicsPage {
                 });
 
                 if !d.sources.is_empty() {
-                    ui.add_space(8.0);
-                    ui.group(|ui| {
-                        ui.set_width(ui.available_width());
-                        let title = RichText::new(format!("Where to farm ({})", d.sources.len()))
-                            .size(17.0)
-                            .strong();
+                    theme::card(ui, |ui| {
+                        let title =
+                            theme::card_title(ui, &format!("Where to farm ({})", d.sources.len()));
                         sections::expandable(ui, title, "relic_sources").show(ui, |ui| {
                             egui::Grid::new("relic_sources_grid")
                                 .striped(true)
@@ -403,9 +409,10 @@ impl RelicsPage {
                                     ui.end_row();
                                     for m in &d.sources {
                                         let preferred = d.preferred_types.contains(&m.game_mode);
+                                        let link_color = theme::color(ui, ColorRole::Link);
                                         let t = |s: &str| {
                                             if preferred {
-                                                RichText::new(s).strong()
+                                                RichText::new(s).strong().color(link_color)
                                             } else {
                                                 RichText::new(s)
                                             }
@@ -439,7 +446,11 @@ impl RelicsPage {
                                             .as_deref()
                                             .unwrap_or("End of mission")))
                                             .on_hover_text(hint);
-                                        ui.label(t(&format::percent(m.relic_chance)));
+                                        ui.label(
+                                            RichText::new(format::percent(m.relic_chance))
+                                                .strong()
+                                                .color(theme::color(ui, ColorRole::Chance)),
+                                        );
                                         ui.end_row();
                                     }
                                 });
@@ -451,6 +462,21 @@ impl RelicsPage {
     }
 }
 
+/// "Ooid · Perita · Survival · Rot. A" and its "10.0% per reward" in the chance color,
+/// with the mission's details on hover.
+fn mission_with_chance(ui: &mut egui::Ui, m: &MissionOption) -> egui::Response {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.label(format::mission(m));
+        ui.label(
+            RichText::new(format!("{} per reward", format::percent(m.relic_chance)))
+                .color(theme::color(ui, ColorRole::Chance)),
+        );
+    })
+    .response
+    .on_hover_text(format::mission_hint(m))
+}
+
 /// The icon and Item cells of the contents table. The icon gets its own grid column, so
 /// the grid centers it and every text cell of the row the same way. A part of a Prime in
 /// the Arsenal (`primes`) gets its icon and links to that Prime; anything else is plain
@@ -460,7 +486,7 @@ fn item_cells(
     ui: &mut egui::Ui,
     tasks: &Tasks,
     item: &str,
-    primes: &BTreeMap<String, PrimeKind>,
+    primes: &BTreeMap<String, ArsenalKind>,
 ) -> Option<Nav> {
     let prime = prime_of_part(item).filter(|p| primes.contains_key(p));
     let icon = prime.as_ref().and_then(|p| {

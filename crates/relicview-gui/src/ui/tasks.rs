@@ -9,8 +9,8 @@ use std::sync::mpsc::Sender;
 use eframe::egui;
 use relicview_core::update::{Release, Restart, Updater};
 use relicview_core::{
-    DataInfo, Preferences, PrimePlan, PrimeSummary, RefreshOutcome, RelicDetail, RelicService,
-    RelicSummary, ResourceDetail, ResourceSummary, Resurgence, SearchResult,
+    ArsenalPlan, DataInfo, NonPrimeSummary, Preferences, PrimeSummary, RefreshOutcome, RelicDetail,
+    RelicService, RelicSummary, ResourceDetail, ResourceSummary, Resurgence, SearchResult,
 };
 use tokio::runtime::Handle;
 
@@ -18,22 +18,33 @@ use super::images::ImageCache;
 use super::sections;
 use super::update::CheckTrigger;
 
+/// Every warframe and weapon, for the Arsenal tabs.
+pub struct ArsenalLists {
+    /// The Primes whose parts come from relics.
+    pub primes: Vec<PrimeSummary>,
+    /// The rest (see [`relicview_core::NonPrimeSummary`]). Empty until the recipes are
+    /// downloaded.
+    pub non_primes: Vec<NonPrimeSummary>,
+}
+
 /// Results of background work, sent back to the UI.
 pub enum Event {
     DataInfo(anyhow::Result<Option<DataInfo>>),
     Refreshed(anyhow::Result<RefreshOutcome>),
-    /// Every Prime warframe and weapon, for the Arsenal tabs.
-    Primes(anyhow::Result<Vec<PrimeSummary>>),
+    /// Every warframe and weapon, for the Arsenal tabs.
+    ArsenalLists(anyhow::Result<ArsenalLists>),
     Plan {
         prime: String,
-        result: anyhow::Result<PrimePlan>,
+        result: anyhow::Result<ArsenalPlan>,
     },
     Relics(anyhow::Result<Vec<RelicSummary>>),
     Relic {
         relic: String,
         result: anyhow::Result<Box<RelicDetail>>,
     },
-    Preferences(anyhow::Result<Preferences>),
+    /// Boxed: with a color for every role, the preferences are much bigger than the
+    /// other events.
+    Preferences(anyhow::Result<Box<Preferences>>),
     PreferencesSaved(anyhow::Result<()>),
     /// The remembered open/closed states of expandable sections.
     SectionStates(anyhow::Result<std::collections::BTreeMap<String, bool>>),
@@ -141,13 +152,21 @@ impl Tasks {
         });
     }
 
-    pub fn load_primes(&self) {
-        self.run(|s| async move { Event::Primes(s.prime_summaries().await) });
+    pub fn load_arsenal_lists(&self) {
+        self.run(|s| async move {
+            let lists = async {
+                anyhow::Ok(ArsenalLists {
+                    primes: s.prime_summaries().await?,
+                    non_primes: s.non_prime_summaries().await?,
+                })
+            };
+            Event::ArsenalLists(lists.await)
+        });
     }
 
     pub fn load_plan(&self, prime: String) {
         self.run(|s| async move {
-            let result = s.prime_plan(&prime, None).await;
+            let result = s.arsenal_plan(&prime, None).await;
             Event::Plan { prime, result }
         });
     }

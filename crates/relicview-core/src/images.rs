@@ -18,10 +18,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::Refinement;
 
-/// Picture file names for every Prime warframe and weapon, and every resource, e.g.
+/// Bumped whenever what [`ItemImages`] holds changes, so a list saved by an older version
+/// is downloaded again. 0 means saved before this was added (when only Primes were
+/// kept).
+pub const FORMAT: u32 = 1;
+
+/// Picture file names for every warframe and weapon, and every resource, e.g.
 /// "VoltPrime.png".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemImages {
+    /// [`FORMAT`] when it was saved.
+    #[serde(default)]
+    pub format: u32,
     /// When the list was downloaded; it's refreshed after a week.
     pub fetched: Timestamp,
     /// Warframe name, e.g. "Volt Prime" -> its pictures.
@@ -30,8 +38,8 @@ pub struct ItemImages {
     /// lists saved before resource icons were added.
     #[serde(default)]
     pub resources: BTreeMap<String, String>,
-    /// Prime weapon name, e.g. "Braton Prime" -> its picture, "BratonPrime.png". Empty in
-    /// lists saved before weapons were added.
+    /// Weapon name, e.g. "Braton Prime" -> its picture, "BratonPrime.png". Empty in lists
+    /// saved before weapons were added.
     #[serde(default)]
     pub weapons: BTreeMap<String, String>,
 }
@@ -46,8 +54,8 @@ pub struct WarframeImages {
 }
 
 impl ItemImages {
-    /// Picture of a Prime warframe or weapon, e.g. "Volt Prime" -> "VoltPrime.png".
-    /// A Prime the lists don't have yet gets the usual name, which may not exist.
+    /// Picture of a warframe or weapon, e.g. "Volt Prime" -> "VoltPrime.png". A Prime
+    /// the lists don't have yet gets the usual name, which may not exist.
     pub fn portrait(&self, prime: &str) -> Option<String> {
         let listed = match self.warframes.get(prime) {
             Some(images) => Some(&images.portrait),
@@ -56,17 +64,21 @@ impl ItemImages {
         listed.cloned().or_else(|| usual_portrait_name(prime))
     }
 
-    /// Icon of a Prime part. `part` is RelicView's part label, e.g. "Blueprint",
-    /// "Neuroptics Blueprint" or "Barrel" (see [`crate::plan::part_label`]).
+    /// Icon of a warframe's or weapon's part. `part` is RelicView's part label, e.g.
+    /// "Blueprint", "Neuroptics Blueprint" or "Barrel" (see [`crate::plan::part_label`]).
     ///
     /// Prime part icons are generic (every Prime's Neuroptics share one icon), so for a
     /// warframe the list doesn't have yet (new ones take a while to appear), this falls
-    /// back to the icon most warframes use for that part.
+    /// back to the icon most warframes use for that part. A non-Prime weapon's parts
+    /// drop as blueprints, so they get the blueprint icon.
     pub fn part_icon(&self, prime: &str, part: &str) -> Option<&str> {
         if let Some(images) = self.warframes.get(prime) {
             // "Neuroptics Blueprint" is the "Neuroptics" component; "Blueprint" is itself.
             let component = part.split_whitespace().next()?;
             return images.parts.get(component).map(String::as_str);
+        }
+        if !prime.ends_with(" Prime") {
+            return part.ends_with("Blueprint").then_some(BLUEPRINT_ICON);
         }
         if let Some(icon) = weapon_part_icon(part) {
             return Some(icon);
@@ -92,7 +104,7 @@ impl ItemImages {
         self.resources.get(resource).map(String::as_str)
     }
 
-    /// Add the resource icons and Prime weapon pictures from the warframestat.us `/items`
+    /// Add the resource icons and weapon pictures from the warframestat.us `/items`
     /// list (name, category and picture name of every item). Resources are in the
     /// "Resources" and "Misc" categories, weapons in "Primary", "Secondary" and "Melee".
     pub fn add_items(&mut self, items_json: &str) -> Result<()> {
@@ -115,7 +127,7 @@ impl ItemImages {
                 "Resources" | "Misc" => {
                     self.resources.insert(item.name, image);
                 }
-                "Primary" | "Secondary" | "Melee" if item.name.ends_with(" Prime") => {
+                "Primary" | "Secondary" | "Melee" => {
                     self.weapons.insert(item.name, image);
                 }
                 _ => {}
@@ -124,8 +136,8 @@ impl ItemImages {
         Ok(())
     }
 
-    /// Read the warframestat.us `/warframes` list, keeping only Prime warframes and
-    /// picture names that are safe to use as file names.
+    /// Read the warframestat.us `/warframes` list, keeping only picture names that are
+    /// safe to use as file names.
     pub fn parse(json: &str, fetched: Timestamp) -> Result<ItemImages> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -145,7 +157,6 @@ impl ItemImages {
         let raw: Vec<RawWarframe> = serde_json::from_str(json)?;
         let warframes = raw
             .into_iter()
-            .filter(|w| w.name.ends_with(" Prime"))
             .filter_map(|w| {
                 let portrait = w.image_name.filter(|n| is_safe_image_name(n))?;
                 let parts = w
@@ -157,6 +168,7 @@ impl ItemImages {
             })
             .collect();
         Ok(ItemImages {
+            format: FORMAT,
             fetched,
             warframes,
             resources: BTreeMap::new(),
@@ -179,12 +191,15 @@ pub fn usual_portrait_name(prime: &str) -> Option<String> {
     is_safe_image_name(&name).then_some(name)
 }
 
+/// The icon every blueprint has.
+const BLUEPRINT_ICON: &str = "blueprint.png";
+
 /// Icon of a Prime weapon part, e.g. "Barrel" -> "GenericGunPrimeBarrel.png". Every Prime
 /// weapon's parts use DE's generic icons, so they're fixed here; the lists that name them
 /// per weapon are several megabytes.
 pub fn weapon_part_icon(part: &str) -> Option<&'static str> {
     let icon = match part {
-        "Blueprint" => "blueprint.png",
+        "Blueprint" => BLUEPRINT_ICON,
         "Barrel" => "GenericGunPrimeBarrel.png",
         "Receiver" => "GenericGunPrimeReceiver.png",
         "Stock" | "String" | "Chain" => "GenericGunPrimeStock.png",
@@ -239,7 +254,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_prime_warframes_and_their_parts() {
+    fn reads_warframes_and_their_parts() {
         let json = r#"[
           {"name": "Volt", "imageName": "Volt.png", "components": []},
           {"name": "Volt Prime", "imageName": "VoltPrime.png", "components": [
@@ -249,7 +264,7 @@ mod tests {
           ]}
         ]"#;
         let images = ItemImages::parse(json, Timestamp::UNIX_EPOCH).unwrap();
-        assert_eq!(images.warframes.len(), 1, "only Primes are kept");
+        assert_eq!(images.portrait("Volt").as_deref(), Some("Volt.png"));
         assert_eq!(
             images.portrait("Volt Prime").as_deref(),
             Some("VoltPrime.png")
@@ -294,7 +309,17 @@ mod tests {
             images.portrait("Braton Prime").as_deref(),
             Some("BratonPrime.png")
         );
-        assert_eq!(images.portrait("Braton"), None, "only Primes are kept");
+        assert_eq!(images.portrait("Braton").as_deref(), Some("Braton.png"));
+        assert_eq!(
+            images.part_icon("Braton", "Barrel Blueprint"),
+            Some("blueprint.png"),
+            "a non-Prime's parts drop as blueprints"
+        );
+        assert_eq!(
+            images.part_icon("Dual Kamas", "Blade"),
+            None,
+            "no Prime icons"
+        );
         assert_eq!(
             images.part_icon("Braton Prime", "Barrel"),
             Some("GenericGunPrimeBarrel.png")
