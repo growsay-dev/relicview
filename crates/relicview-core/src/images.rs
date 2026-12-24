@@ -16,15 +16,15 @@ use anyhow::Result;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::Refinement;
+use crate::models::{MarketPrice, Refinement};
 
 /// Bumped whenever what [`ItemImages`] holds changes, so a list saved by an older version
 /// is downloaded again. 0 means saved before this was added (when only Primes were
-/// kept).
-pub const FORMAT: u32 = 1;
+/// kept), 1 before Market prices were added.
+pub const FORMAT: u32 = 2;
 
 /// Picture file names for every warframe and weapon, and every resource, e.g.
-/// "VoltPrime.png".
+/// "VoltPrime.png". Also the Market prices, which come in the same download.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemImages {
     /// [`FORMAT`] when it was saved.
@@ -42,6 +42,10 @@ pub struct ItemImages {
     /// saved before weapons were added.
     #[serde(default)]
     pub weapons: BTreeMap<String, String>,
+    /// Warframe or weapon name, e.g. "Volt" -> what it costs at the Market. Only the ones
+    /// sold there.
+    #[serde(default)]
+    pub market_prices: BTreeMap<String, MarketPrice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,9 +108,10 @@ impl ItemImages {
         self.resources.get(resource).map(String::as_str)
     }
 
-    /// Add the resource icons and weapon pictures from the warframestat.us `/items`
-    /// list (name, category and picture name of every item). Resources are in the
-    /// "Resources" and "Misc" categories, weapons in "Primary", "Secondary" and "Melee".
+    /// Add the resource icons, weapon pictures and Market prices from the warframestat.us
+    /// `/items` list (name, category, picture name and Market prices of every item).
+    /// Resources are in the "Resources" and "Misc" categories, weapons in "Primary",
+    /// "Secondary" and "Melee", warframes in "Warframes".
     pub fn add_items(&mut self, items_json: &str) -> Result<()> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -115,11 +120,31 @@ impl ItemImages {
             #[serde(default)]
             category: String,
             image_name: Option<String>,
+            /// The built item's Market price, in platinum.
+            market_cost: Option<u32>,
+            /// The blueprint's Market price, in credits.
+            bp_cost: Option<u32>,
         }
         let items: Vec<RawItem> = serde_json::from_str(items_json)?;
         self.resources.clear();
         self.weapons.clear();
+        self.market_prices.clear();
         for item in items {
+            let sold_at_market = item.market_cost.is_some() || item.bp_cost.is_some();
+            let is_gear = matches!(
+                item.category.as_str(),
+                "Warframes" | "Primary" | "Secondary" | "Melee"
+            );
+            // Some names are listed twice (e.g. a warframe and its Codex entry), and only
+            // one copy has the prices: keep the first that does.
+            if sold_at_market && is_gear {
+                self.market_prices
+                    .entry(item.name.clone())
+                    .or_insert(MarketPrice {
+                        platinum: item.market_cost,
+                        blueprint_credits: item.bp_cost,
+                    });
+            }
             let Some(image) = item.image_name.filter(|n| is_safe_image_name(n)) else {
                 continue;
             };
@@ -173,6 +198,7 @@ impl ItemImages {
             warframes,
             resources: BTreeMap::new(),
             weapons: BTreeMap::new(),
+            market_prices: BTreeMap::new(),
         })
     }
 }
@@ -302,9 +328,21 @@ mod tests {
           {"name": "Volt Prime", "category": "Warframes", "imageName": "VoltPrime.png"},
           {"name": "Rubedo", "category": "Resources", "imageName": "../bad.png"},
           {"name": "Braton Prime", "category": "Primary", "imageName": "BratonPrime.png"},
-          {"name": "Braton", "category": "Primary", "imageName": "Braton.png"}
+          {"name": "Braton", "category": "Primary", "imageName": "Braton.png"},
+          {"name": "Volt", "category": "Warframes"},
+          {"name": "Volt", "category": "Warframes", "marketCost": 75, "bpCost": 35000},
+          {"name": "Atlas", "category": "Warframes", "marketCost": 275}
         ]"#;
         images.add_items(items).unwrap();
+        assert_eq!(
+            images.market_prices.get("Volt"),
+            Some(&MarketPrice {
+                platinum: Some(75),
+                blueprint_credits: Some(35000)
+            })
+        );
+        assert_eq!(images.market_prices["Atlas"].blueprint_credits, None);
+        assert!(!images.market_prices.contains_key("Braton"));
         assert_eq!(
             images.portrait("Braton Prime").as_deref(),
             Some("BratonPrime.png")

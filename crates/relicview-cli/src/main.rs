@@ -781,6 +781,9 @@ fn print_plan(out: &mut impl Write, plan: &ArsenalPlan) -> io::Result<()> {
             plan.chances.refinement.name().to_lowercase()
         )?;
     }
+    if let Some(price) = plan.market_price {
+        writeln!(out, "sold at the Market for {}", price.describe())?;
+    }
     writeln!(
         out,
         "preferred mission types: {}",

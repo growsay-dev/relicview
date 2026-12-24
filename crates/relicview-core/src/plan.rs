@@ -355,6 +355,7 @@ pub fn build(
         total_recipe: None,
         preferred_types: prefs.mission_types.iter().cloned().collect(),
         chances: prefs.chances,
+        market_price: None,
     }
 }
 

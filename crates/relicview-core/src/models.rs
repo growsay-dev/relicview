@@ -938,11 +938,60 @@ pub struct ArsenalPlan {
     pub preferred_types: Vec<String>,
     /// What the relic chances are for.
     pub chances: ChanceSettings,
+    /// What it costs at the in-game Market, if it's sold there. Only looked up for
+    /// non-Primes.
+    pub market_price: Option<MarketPrice>,
+}
+
+/// What a warframe or weapon costs at the in-game Market. Either can be missing: some
+/// are sold only built, some only as a blueprint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketPrice {
+    /// The built item, in platinum.
+    pub platinum: Option<u32>,
+    /// Its blueprint, in credits.
+    pub blueprint_credits: Option<u32>,
+}
+
+impl MarketPrice {
+    /// e.g. "75 platinum, or its blueprint for 35,000 credits".
+    pub fn describe(&self) -> String {
+        let thousands = |n: u32| crate::numbers::with_thousands_separators(u64::from(n));
+        match (self.platinum, self.blueprint_credits) {
+            (Some(platinum), Some(credits)) => format!(
+                "{platinum} platinum, or its blueprint for {} credits",
+                thousands(credits)
+            ),
+            (Some(platinum), None) => format!("{platinum} platinum"),
+            (None, Some(credits)) => format!("its blueprint for {} credits", thousands(credits)),
+            (None, None) => "no price listed".to_owned(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn market_prices_are_described() {
+        let both = MarketPrice {
+            platinum: Some(75),
+            blueprint_credits: Some(35000),
+        };
+        assert_eq!(
+            both.describe(),
+            "75 platinum, or its blueprint for 35,000 credits"
+        );
+        let blueprint_only = MarketPrice {
+            platinum: None,
+            ..both
+        };
+        assert_eq!(
+            blueprint_only.describe(),
+            "its blueprint for 35,000 credits"
+        );
+    }
 
     #[test]
     fn preferences_saved_before_weapons_keep_their_list_settings() {

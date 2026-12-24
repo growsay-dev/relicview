@@ -320,6 +320,10 @@ impl RelicService {
             total_recipe: None,
             preferred_types: prefs.mission_types.iter().cloned().collect(),
             chances: prefs.chances,
+            market_price: self
+                .item_images()
+                .await?
+                .and_then(|images| images.market_prices.get(name).copied()),
         };
         self.add_recipes(&mut plan, prefs).await?;
         Ok(plan)
@@ -757,7 +761,7 @@ impl RelicService {
             .and_then(|json| serde_json::from_str(&json).ok());
         let now = Timestamp::now();
         // Lists saved by an older version lack something (resource icons, weapon or
-        // non-Prime pictures): get a new one.
+        // non-Prime pictures, Market prices): get a new one.
         let fresh = cached.as_ref().is_some_and(|c| {
             now.duration_since(c.fetched) < ITEM_IMAGES_MAX_AGE
                 && c.format == crate::images::FORMAT

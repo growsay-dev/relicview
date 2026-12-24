@@ -32,9 +32,9 @@ pub use images::ItemImages;
 pub use models::{
     ArsenalKind, ArsenalPlan, ArsenalShows, ChanceSettings, ColorChoices, DEFAULT_HISTORY_SIZE,
     DarkSectorMission, DataInfo, DropEntry, DropSource, EnemyDrop, EnemyLevels, FarmOption,
-    HISTORY_SIZES, ItemCount, LastOpened, ListOrder, MissionOption, NonPrimeSummary, PartDrop,
-    PartPlan, PartRecipe, PlanetMission, Preferences, PrimeSummary, RecipeUse, Refinement,
-    RelicDetail, RelicItem, RelicOption, RelicSummary, ResourceDetail, ResourceMission,
+    HISTORY_SIZES, ItemCount, LastOpened, ListOrder, MarketPrice, MissionOption, NonPrimeSummary,
+    PartDrop, PartPlan, PartRecipe, PlanetMission, Preferences, PrimeSummary, RecipeUse,
+    Refinement, RelicDetail, RelicItem, RelicOption, RelicSummary, ResourceDetail, ResourceMission,
     ResourceMissionDrop, ResourceNeed, ResourceSpot, ResourceSummary, StackChance,
 };
 pub use resurgence::Resurgence;

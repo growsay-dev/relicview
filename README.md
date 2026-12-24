@@ -39,6 +39,10 @@ quick lookups and scripting.
     places the tables don't cover, such as the Market, quests, the Clan Dojo, syndicates
     and other vendors.
 
+  A non-Prime sold at the Market shows its price at the top of its page, in platinum
+  and, if its blueprint is sold too, credits. Some items sold only for credits (Lex,
+  Braton) have no price listed in the data yet.
+
   The **Show** dropdown above the list picks **All** (the default), only **Primes** or
   only **Non-Primes**; the headings of the groups it hides go too. **Hide vaulted** and
   **Sort** only apply to Primes, so they're grayed out while only non-Primes show.
@@ -331,6 +335,11 @@ The list of which planets drop each resource follows the "Resources by planet" t
 the community [Warframe wiki](https://wiki.warframe.com/w/Resources), and the Dark
 Sector resource bonuses follow its [Dark Sectors](https://wiki.warframe.com/w/Dark_Sector)
 page.
+
+Market prices come from the warframestat.us item data
+([warframe-items](https://github.com/WFCD/warframe-items)), which takes them from the
+[Warframe wiki](https://wiki.warframe.com), licensed under
+[CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/).
 
 ## Disclaimer
 

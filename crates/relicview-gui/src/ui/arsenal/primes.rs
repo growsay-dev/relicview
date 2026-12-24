@@ -61,6 +61,10 @@ const NO_DROP_DATA_NOTE: &str = "None of its parts are in the drop tables. It co
      somewhere they don't cover: the Market, a quest, the Clan Dojo, a syndicate or another \
      vendor, for example.";
 
+/// Where the Market prices come from, shown when hovering one.
+const MARKET_PRICE_SOURCE: &str = "From warframestat.us item data (WFCD's warframe-items), \
+     which takes it from the Warframe Wiki (CC BY-NC-SA 3.0).";
+
 pub struct PrimesPage {
     /// The kind of warframe or weapon this tab lists.
     pub kind: ArsenalKind,
@@ -447,6 +451,17 @@ impl PrimesPage {
         });
         if non_prime.is_some_and(|n| !n.has_drops) {
             ui.label(RichText::new(NO_DROP_DATA_NOTE).color(theme::color(ui, ColorRole::Warning)));
+        }
+        if let Some(price) = plan.and_then(|p| p.market_price) {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label("Sold at the Market for");
+                ui.label(
+                    RichText::new(price.describe()).color(theme::color(ui, ColorRole::Credits)),
+                );
+            })
+            .response
+            .on_hover_text(MARKET_PRICE_SOURCE);
         }
         if group == SourceGroup::PrimeLegends {
             let note = prime_legends_note(self.kind);

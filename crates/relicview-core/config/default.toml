@@ -30,7 +30,7 @@ warframes_path = "/warframes"
 images_base_url = "https://cdn.warframestat.us/img"
 # Every item's picture name (for resource icons), under base_url. Fetched at most once a
 # week; `only=` asks for just the fields RelicView uses.
-items_path = "/items?only=name,imageName,category"
+items_path = "/items?only=name,imageName,category,marketCost,bpCost"
 # Digital Extremes' official game data export, for crafting recipes. The index lists the
 # current files; they're downloaded from public_export_base_url at most once a week.
 public_export_index_url = "https://origin.warframe.com/PublicExport/index_en.txt.lzma"
