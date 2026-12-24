@@ -84,6 +84,8 @@ pub struct GameStatePage {
     error: Option<String>,
     /// When the last download was started.
     requested: Option<Instant>,
+    /// What the bounties the game picks itself can reward, from the drop tables.
+    pub reward_boards: Vec<relicview_core::reward_boards::RewardBoard>,
     fissures: fissures::FissuresTab,
     bounties: bounties::BountiesTab,
 }
@@ -146,6 +148,9 @@ impl GameStatePage {
             self.loading = true;
             self.requested = Some(Instant::now());
             tasks.load_world_state();
+            // From the local drop tables, so cheap: read again with each download, which
+            // also picks up a new import of the drop tables.
+            tasks.load_reward_boards();
         }
     }
 
@@ -194,7 +199,9 @@ impl GameStatePage {
                         GameStateTab::Overview => overview::show(ui, state, now),
                         GameStateTab::Fissures => self.fissures.show(ui, &tasks.images, state, now),
                         GameStateTab::Missions => missions::show(ui, state, now),
-                        GameStateTab::Bounties => self.bounties.show(ui, state, now),
+                        GameStateTab::Bounties => {
+                            self.bounties.show(ui, state, &self.reward_boards, now)
+                        }
                         GameStateTab::Challenges => challenges::show(ui, state, now),
                         GameStateTab::Traders => unreachable!("shown above"),
                     }

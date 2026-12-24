@@ -55,9 +55,14 @@ quick lookups and scripting.
   - **Missions:** the Sortie's and Archon Hunt's missions (with the Sortie's conditions),
     alerts, invasions (each side's reward and progress), Kuva missions and Arbitration.
   - **Bounties:** the bounty boards in Cetus, Fortuna and the Necralisk (levels,
-    standing, Mastery Rank and possible rewards), and the faction syndicates' missions. A
-    search box finds the bounties that can reward something: they're highlighted and
-    opened, with the matching rewards marked.
+    standing, Mastery Rank and possible rewards), and the faction syndicates' missions.
+    The Holdfasts, Cavia, the Hex and Fornax pick their bounties in the game itself, so
+    for those it shows when the board changes and what each bounty level (or, for
+    Fornax, each mission) can reward, with chances. RelicView only uses data Digital
+    Extremes publishes, and DE doesn't publish those bounties. If you'd like to see them,
+    ask DE to add them to the public world state. A search box finds the bounties that
+    can reward something: they're highlighted and opened, with the matching rewards
+    marked.
   - **Challenges:** Nightwave, the Circuit's choices, Deep and Temporal Archimedea,
     Descendia's floors, the 1999 Calendar and Conclave, each in a collapsible section.
   - **Traders:** Varzia's Prime Resurgence warframes and weapons (with pictures, linking to

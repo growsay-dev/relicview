@@ -16,6 +16,7 @@ pub mod rarity;
 pub mod recipes;
 pub mod resources;
 pub mod resurgence;
+pub mod reward_boards;
 pub mod rotations;
 pub mod service;
 pub mod squad;

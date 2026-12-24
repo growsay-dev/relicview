@@ -76,6 +76,10 @@ pub struct WorldState {
     pub bounty_boards: Vec<BountyBoard>,
     #[serde(default)]
     pub syndicate_nodes: Vec<SyndicateNodes>,
+    /// When each syndicate's board changes, by its world-state name (e.g. "The
+    /// Holdfasts", "TauFornaxSyndicate").
+    #[serde(default)]
+    pub board_changes: std::collections::BTreeMap<String, Timestamp>,
 
     // Challenges
     #[serde(default)]
@@ -134,6 +138,7 @@ impl WorldState {
             arbitration: missions::read_arbitration(&root),
             bounty_boards: bounties::read_bounty_boards(&root),
             syndicate_nodes: bounties::read_syndicate_nodes(&root),
+            board_changes: bounties::read_board_changes(&root),
             nightwave: challenges::read_nightwave(&root),
             circuit: challenges::read_circuit(&root),
             archimedeas: challenges::read_archimedeas(&root),

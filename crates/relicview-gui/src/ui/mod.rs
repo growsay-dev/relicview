@@ -301,6 +301,11 @@ impl RelicViewApp {
                     self.updates.on_checked(&self.tasks, trigger, result)
                 }
                 Event::WorldState(r) => self.game_state.on_loaded(r),
+                Event::RewardBoards(r) => {
+                    if let Some(boards) = self.ok(r) {
+                        self.game_state.reward_boards = boards;
+                    }
+                }
                 Event::UpdateInstalled(r) => self.updates.on_installed(ctx, r),
             }
         }

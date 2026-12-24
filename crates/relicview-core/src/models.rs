@@ -102,6 +102,27 @@ pub struct DropData {
     pub relics: Vec<RelicTable>,
     /// Resources that enemies drop themselves, e.g. Neural Sensors from Raptors.
     pub enemy_resources: Vec<EnemyResourceDrop>,
+    /// Bounty reward tables of the syndicates whose bounties the game picks itself (the
+    /// Holdfasts, Cavia, the Hex); see [`crate::reward_boards`].
+    pub bounty_rewards: Vec<BountyReward>,
+}
+
+/// One reward of a bounty level, e.g. "500 Endo" at 17.39% for the Zariman's level
+/// 50-55 bounties.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BountyReward {
+    /// The drop tables' section, e.g. "zarimanRewards".
+    pub table: String,
+    /// As the drop tables write it, e.g. "Level  50 - 55 Zariman Bounty".
+    pub level: String,
+    /// "A", "B" or "C": which completion of the bounty it's for.
+    pub rotation: Option<String>,
+    /// e.g. "Final stage".
+    pub stage: Option<String>,
+    pub item: String,
+    pub rarity: String,
+    /// Percent chance that the reward is `item`.
+    pub chance: f64,
 }
 
 /// An enemy's chance per kill of dropping a resource.

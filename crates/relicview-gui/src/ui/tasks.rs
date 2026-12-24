@@ -55,6 +55,8 @@ pub enum Event {
     /// The live game state, for the Game state page.
     /// Boxed: it is much bigger than the other events.
     WorldState(anyhow::Result<Box<relicview_core::worldstate::WorldState>>),
+    /// What the bounties the game picks itself can reward (Bounties tab).
+    RewardBoards(anyhow::Result<Vec<relicview_core::reward_boards::RewardBoard>>),
     /// An update was downloaded and installed (Windows: its installer is ready to run).
     UpdateInstalled(anyhow::Result<Restart>),
 }
@@ -174,6 +176,10 @@ impl Tasks {
             let result = s.relic_detail(&relic, None).await.map(Box::new);
             Event::Relic { relic, result }
         });
+    }
+
+    pub fn load_reward_boards(&self) {
+        self.run(|s| async move { Event::RewardBoards(s.reward_boards().await) });
     }
 
     pub fn load_section_states(&self) {

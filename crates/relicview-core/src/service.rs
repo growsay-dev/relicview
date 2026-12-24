@@ -23,6 +23,7 @@ use crate::recipes::{
 };
 use crate::resources::FarmSources;
 use crate::resurgence::Resurgence;
+use crate::reward_boards::{self, RewardBoard};
 use crate::worldstate::WorldState;
 
 const WORLD_STATE_KEY: &str = "world_state";
@@ -37,7 +38,8 @@ const OLD_RESURGENCE_KEY: &str = "resurgence_raw";
 /// - 1: the first versions.
 /// - 2: relic rarities are worked out from the chances (see [`crate::rarity`]).
 /// - 3: resources that enemies drop are imported too (see [`crate::resources`]).
-const IMPORT_VERSION: &str = "3";
+/// - 4: bounty reward tables are imported too (see [`crate::reward_boards`]).
+const IMPORT_VERSION: &str = "4";
 const IMPORT_VERSION_KEY: &str = "import_version";
 
 /// Cache key and lifetime of the crafting recipes ([`Recipes`]).
@@ -817,6 +819,19 @@ impl RelicService {
         self.db
             .write_preference_rows(&preference_rows::to_rows(prefs))
             .await
+    }
+
+    // ---- Reward boards ----
+
+    /// What the Holdfasts', Cavia's, the Hex's and Fornax's bounties can reward, from the
+    /// stored drop tables (see [`crate::reward_boards`]).
+    pub async fn reward_boards(&self) -> Result<Vec<RewardBoard>> {
+        let bounty_rewards = self.db.bounty_rewards().await?;
+        let fornax = self
+            .db
+            .planet_missions(reward_boards::FORNAX_PLANET)
+            .await?;
+        Ok(reward_boards::boards(&bounty_rewards, &fornax))
     }
 
     // ---- Section states ----

@@ -10,7 +10,8 @@ use serde::Deserialize;
 
 use crate::config::ApiConfig;
 use crate::models::{
-    DataInfo, DropData, EnemyResourceDrop, MissionNode, MissionReward, RelicReward, RelicTable,
+    BountyReward, DataInfo, DropData, EnemyResourceDrop, MissionNode, MissionReward, RelicReward,
+    RelicTable,
 };
 use crate::railjack::RailjackNodes;
 
@@ -51,6 +52,30 @@ struct RawAll {
     relics: Vec<RawRelic>,
     #[serde(default)]
     resource_by_avatar: Vec<RawEnemyDrops>,
+    #[serde(default)]
+    zariman_rewards: Vec<RawBounty>,
+    #[serde(default)]
+    entrati_lab_rewards: Vec<RawBounty>,
+    #[serde(default)]
+    hex_rewards: Vec<RawBounty>,
+}
+
+/// One bounty level's rewards, by rotation.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawBounty {
+    bounty_level: String,
+    rewards: BTreeMap<String, Vec<RawBountyReward>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawBountyReward {
+    item_name: String,
+    #[serde(default)]
+    rarity: String,
+    chance: f64,
+    stage: Option<String>,
 }
 
 /// Resources one enemy ("avatar") drops.
@@ -174,11 +199,26 @@ pub fn parse_all(json: &[u8]) -> Result<DropData> {
         })
         .collect();
 
+    let bounty_tables = [
+        ("zarimanRewards", raw.zariman_rewards),
+        ("entratiLabRewards", raw.entrati_lab_rewards),
+        ("hexRewards", raw.hex_rewards),
+    ];
+    let bounty_rewards = bounty_tables
+        .into_iter()
+        .flat_map(|(table, levels)| {
+            levels
+                .into_iter()
+                .flat_map(move |level| bounty_level_rewards(table, level))
+        })
+        .collect();
+
     Ok(DropData {
         info: None,
         missions,
         relics,
         enemy_resources,
+        bounty_rewards,
     })
 }
 
@@ -206,6 +246,42 @@ fn fix_relic_rarities(tables: &mut [RelicTable]) {
             }
         }
     }
+}
+
+/// A bounty level's rewards, one table per rotation and stage, with repeated rows merged
+/// like mission rewards.
+fn bounty_level_rewards(table: &str, level: RawBounty) -> Vec<BountyReward> {
+    let level_name = level.bounty_level;
+    let mut groups: BTreeMap<(String, Option<String>), Vec<RawReward>> = BTreeMap::new();
+    for (rotation, rows) in level.rewards {
+        for row in rows {
+            groups
+                .entry((rotation.clone(), row.stage))
+                .or_default()
+                .push(RawReward {
+                    item_name: row.item_name,
+                    rarity: row.rarity,
+                    chance: row.chance,
+                });
+        }
+    }
+    groups
+        .into_iter()
+        .flat_map(|((rotation, stage), rows)| {
+            let level_name = &level_name;
+            merge_rows(Some(rotation), rows)
+                .into_iter()
+                .map(move |r| BountyReward {
+                    table: table.to_owned(),
+                    level: level_name.clone(),
+                    rotation: r.rotation,
+                    stage: stage.clone(),
+                    item: r.item,
+                    rarity: r.rarity,
+                    chance: r.chance,
+                })
+        })
+        .collect()
 }
 
 /// Combine one reward table's rows per item.
@@ -348,5 +424,42 @@ mod tests {
         assert_eq!(rarity("Intact", "Afentis Prime Blueprint"), "Rare");
         assert_eq!(rarity("Radiant", "Kullervo Prime Blueprint"), "Common");
         assert_eq!(rarity("Radiant", "Afentis Prime Blueprint"), "Rare");
+    }
+
+    #[test]
+    fn bounty_reward_tables_are_read_with_their_rotation_and_stage() {
+        let json = r#"{"missionRewards": {}, "relics": [],
+          "zarimanRewards": [{"bountyLevel": "Level  50 - 55 Zariman Bounty", "rewards": {
+            "A": [], "B": [],
+            "C": [{"itemName": "500 Endo", "rarity": "Uncommon", "chance": 17.39,
+                   "stage": "Final stage"}]}}],
+          "hexRewards": [{"bountyLevel": "Level  55 - 60 WF1999 Bounty", "rewards": {
+            "C": [{"itemName": "600 Endo", "rarity": "Uncommon", "chance": 19.51,
+                   "stage": "Final stage"}]}}]
+        }"#;
+        let data = parse_all(json.as_bytes()).unwrap();
+        assert_eq!(
+            data.bounty_rewards,
+            [
+                BountyReward {
+                    table: "zarimanRewards".into(),
+                    level: "Level  50 - 55 Zariman Bounty".into(),
+                    rotation: Some("C".into()),
+                    stage: Some("Final stage".into()),
+                    item: "500 Endo".into(),
+                    rarity: "Uncommon".into(),
+                    chance: 17.39,
+                },
+                BountyReward {
+                    table: "hexRewards".into(),
+                    level: "Level  55 - 60 WF1999 Bounty".into(),
+                    rotation: Some("C".into()),
+                    stage: Some("Final stage".into()),
+                    item: "600 Endo".into(),
+                    rarity: "Uncommon".into(),
+                    chance: 19.51,
+                },
+            ]
+        );
     }
 }

@@ -11,7 +11,7 @@ use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 
 use crate::config::DbConfig;
-use crate::models::{DataInfo, DropData, DropEntry};
+use crate::models::{BountyReward, DataInfo, DropData, DropEntry, MissionNode, MissionReward};
 
 /// A part inside a relic, at one refinement.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -39,6 +39,20 @@ pub struct Database {
     pool: SqlitePool,
 }
 
+/// Bring the database up to date. The migrations are embedded into the binary at compile
+/// time.
+///
+/// Migrations a newer version of RelicView has applied, which this one doesn't know, are
+/// skipped instead of refusing to open the database, so going back a version keeps
+/// working. That only holds while migrations are additive: they may add tables and
+/// columns, but must not rename or remove anything an older version reads.
+async fn run_migrations(pool: &SqlitePool) -> Result<()> {
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    migrator.run(pool).await?;
+    Ok(())
+}
+
 impl Database {
     /// Open (creating if needed) the database file in `data_dir` and apply pending migrations.
     pub async fn open(data_dir: &Path, cfg: &DbConfig) -> Result<Self> {
@@ -63,8 +77,7 @@ impl Database {
             .max_connections(max_connections)
             .connect_with(options)
             .await?;
-        // Migrations are embedded into the binary at compile time.
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        run_migrations(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -136,6 +149,7 @@ impl Database {
             "DELETE FROM relic_rewards",
             "DELETE FROM relics",
             "DELETE FROM enemy_resource_drops",
+            "DELETE FROM bounty_rewards",
         ] {
             sqlx::query(sql).execute(&mut *tx).await?;
         }
@@ -200,6 +214,22 @@ impl Database {
             .bind(&d.enemy)
             .bind(&d.resource)
             .bind(d.chance)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        for b in &data.bounty_rewards {
+            sqlx::query(
+                "INSERT INTO bounty_rewards (source, level, rotation, stage, item, rarity, chance)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&b.table)
+            .bind(&b.level)
+            .bind(&b.rotation)
+            .bind(&b.stage)
+            .bind(&b.item)
+            .bind(&b.rarity)
+            .bind(b.chance)
             .execute(&mut *tx)
             .await?;
         }
@@ -428,6 +458,88 @@ impl Database {
     }
 }
 
+// ---- Reward boards (see `crate::reward_boards`) ----
+
+/// A row of `bounty_rewards`.
+#[derive(sqlx::FromRow)]
+struct BountyRewardRow {
+    source: String,
+    level: String,
+    rotation: Option<String>,
+    stage: Option<String>,
+    item: String,
+    rarity: String,
+    chance: f64,
+}
+
+/// One reward of one mission, as [`Database::planet_missions`] reads it.
+#[derive(sqlx::FromRow)]
+struct PlanetMissionRewardRow {
+    node: String,
+    game_mode: String,
+    is_event: bool,
+    rotation: Option<String>,
+    item: String,
+    rarity: String,
+    chance: f64,
+}
+
+impl Database {
+    /// Every stored bounty reward, in import order.
+    pub async fn bounty_rewards(&self) -> Result<Vec<BountyReward>> {
+        let rows: Vec<BountyRewardRow> = sqlx::query_as(
+            "SELECT source, level, rotation, stage, item, rarity, chance
+             FROM bounty_rewards ORDER BY rowid",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| BountyReward {
+                table: row.source,
+                level: row.level,
+                rotation: row.rotation,
+                stage: row.stage,
+                item: row.item,
+                rarity: row.rarity,
+                chance: row.chance,
+            })
+            .collect())
+    }
+
+    /// Every mission on `planet` (e.g. "Fornax") with its rewards, in import order.
+    pub async fn planet_missions(&self, planet: &str) -> Result<Vec<MissionNode>> {
+        let rows: Vec<PlanetMissionRewardRow> = sqlx::query_as(
+            "SELECT m.node, m.game_mode, m.is_event, r.rotation, r.item, r.rarity, r.chance
+             FROM missions m JOIN mission_rewards r ON r.mission_id = m.id
+             WHERE m.planet = ? ORDER BY m.id, r.rowid",
+        )
+        .bind(planet)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut missions: Vec<MissionNode> = Vec::new();
+        for row in rows {
+            if missions.last().is_none_or(|m| m.node != row.node) {
+                missions.push(MissionNode {
+                    planet: planet.to_owned(),
+                    node: row.node,
+                    game_mode: row.game_mode,
+                    is_event: row.is_event,
+                    rewards: Vec::new(),
+                });
+            }
+            let mission = missions.last_mut().expect("a mission was just added");
+            mission.rewards.push(MissionReward {
+                rotation: row.rotation,
+                item: row.item,
+                rarity: row.rarity,
+                chance: row.chance,
+            });
+        }
+        Ok(missions)
+    }
+}
+
 // ---- Preferences ----
 //
 // One row per option; see `crate::preference_rows`.
@@ -512,6 +624,23 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn migrations_from_a_newer_version_are_skipped() {
+        let db = Database::in_memory().await.unwrap();
+        // What a later version of RelicView would leave behind after its own migration.
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations \
+             (version, description, success, checksum, execution_time) \
+             VALUES (29991231000000, 'from a newer version', TRUE, X'00', 0)",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        run_migrations(&db.pool)
+            .await
+            .expect("an older version still opens the database");
+    }
+
+    #[tokio::test]
     async fn upsert_then_search() -> Result<()> {
         let db = Database::in_memory().await?;
         let drop = DropEntry {
@@ -579,6 +708,15 @@ mod tests {
                 resource: "Neural Sensors".into(),
                 chance: 50.0,
             }],
+            bounty_rewards: vec![BountyReward {
+                table: "zarimanRewards".into(),
+                level: "Level  50 - 55 Zariman Bounty".into(),
+                rotation: Some("C".into()),
+                stage: Some("Final stage".into()),
+                item: "500 Endo".into(),
+                rarity: "Uncommon".into(),
+                chance: 17.39,
+            }],
         };
         db.replace_drop_data(&data).await?;
         db.replace_drop_data(&data).await?; // replacing again must not duplicate
@@ -600,6 +738,10 @@ mod tests {
             "replacing again must not duplicate enemy drops"
         );
         assert_eq!(enemies[0].enemy, "Raptor");
+        assert_eq!(db.bounty_rewards().await?, data.bounty_rewards);
+        let void = db.planet_missions("Void").await?;
+        assert_eq!(void.len(), 1);
+        assert_eq!(void[0].rewards[0].item, "Axi A6 Relic");
         Ok(())
     }
 

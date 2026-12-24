@@ -1,6 +1,8 @@
 //! Bounties from the open-world syndicates (Ostrons, Solaris United, Entrati, ...) and
 //! the faction syndicates' daily missions.
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +54,7 @@ fn bounty_place(syndicate: &str) -> Option<&'static str> {
         "The Holdfasts" => "Chrysalith (Zariman)",
         "Cavia" => "Sanctum Anatomica (Deimos)",
         "The Hex" => "Höllvania Central Mall (1999)",
+        "TauFornaxSyndicate" => "Fornax (Tau)",
         _ => return None,
     })
 }
@@ -98,6 +101,15 @@ fn read_bounty(job: &Value) -> Bounty {
             .filter(|mr| *mr > 0),
         rewards: dedup_in_order(texts(job, "rewardPool")),
     }
+}
+
+/// When each syndicate's board changes, by its world-state name, including boards
+/// with no bounty list (the game picks those itself, see `crate::reward_boards`).
+pub(super) fn read_board_changes(root: &Value) -> BTreeMap<String, Timestamp> {
+    array(root, "syndicateMissions")
+        .iter()
+        .filter_map(|s| Some((text(s, "syndicate")?, timestamp(s, "expiry")?)))
+        .collect()
 }
 
 pub(super) fn read_syndicate_nodes(root: &Value) -> Vec<SyndicateNodes> {
