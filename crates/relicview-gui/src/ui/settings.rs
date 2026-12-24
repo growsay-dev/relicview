@@ -7,6 +7,7 @@ use relicview_core::{ColorChoices, HISTORY_SIZES, Preferences};
 use std::collections::HashMap;
 
 use super::DataState;
+use super::links::{self, SUPPORT_LINKS};
 use super::sections::{self, Start};
 use super::theme::{self, ColorGroup, ColorRole};
 use super::update::Updates;
@@ -437,6 +438,50 @@ fn show(
                 action = a;
             }
         });
+
+        theme::card(ui, |ui| bug_report_section(ui, install_kind));
+
+        // Hidden until there's somewhere to send support.
+        if !SUPPORT_LINKS.is_empty() {
+            theme::card(ui, support_section);
+        }
     });
     action
+}
+
+/// Where to report a bug or ask for a feature: RelicView's GitHub issues.
+fn bug_report_section(ui: &mut egui::Ui, install_kind: &InstallKind) {
+    ui.label(theme::card_title(ui, "Report a bug"));
+    ui.weak(
+        "Found something wrong, or missing? Report it on GitHub (it needs a free GitHub \
+         account). \"Report a bug\" opens a new report in your browser with your version and \
+         system already filled in; nothing is sent until you submit it there.",
+    );
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui.button("Report a bug").clicked() {
+            let url = links::new_bug_report(install_kind);
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+        if ui
+            .button("See reported bugs")
+            .on_hover_text("Every open bug report and feature request")
+            .clicked()
+        {
+            ui.ctx()
+                .open_url(egui::OpenUrl::new_tab(links::issues_page()));
+        }
+    });
+}
+
+/// Ways to support RelicView ([`SUPPORT_LINKS`]).
+fn support_section(ui: &mut egui::Ui) {
+    ui.label(theme::card_title(ui, "Support RelicView"));
+    ui.weak("RelicView is free. If it helps you, you can support its development here.");
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        for link in SUPPORT_LINKS {
+            ui.hyperlink_to(link.name, link.url);
+        }
+    });
 }

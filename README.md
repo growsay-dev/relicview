@@ -239,6 +239,12 @@ On first launch RelicView downloads the drop tables (a few seconds). Then:
 The sidebar collapses to icons with the ☰ button at its top; the icons still switch
 pages, and the choice is remembered.
 
+### Reporting a bug
+
+Settings > **Report a bug** opens a new GitHub issue in your browser, with your
+RelicView version and system already filled in (nothing is sent until you submit it).
+**See reported bugs** opens the [issues page](https://github.com/growsay-dev/relicview/issues).
+
 ### Command line
 
 `relicview-cli` gives the same information in a terminal. Results go to stdout and

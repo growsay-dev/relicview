@@ -11,6 +11,7 @@ pub(crate) mod game_state;
 mod history;
 mod icons;
 mod images;
+mod links;
 mod list_order;
 mod nav;
 mod relics;
