@@ -9,7 +9,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::json::{text, timestamp};
+use super::shared_lib::json::{text, timestamp};
 
 /// One cycle as the data last reported it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

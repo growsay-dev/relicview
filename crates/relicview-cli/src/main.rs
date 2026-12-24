@@ -6,12 +6,13 @@ use std::io::{self, Write};
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use relicview_core::args::ConfigArgs;
-use relicview_core::numbers::with_thousands_separators;
+use relicview_core::shared_lib::describe;
+use relicview_core::shared_lib::numbers::with_thousands_separators;
 use relicview_core::{
-    AppDirs, ArsenalKind, ArsenalPlan, ChanceSettings, DarkSectorMission, DropEntry, DropSource,
-    EnemyLevels, FarmOption, MissionOption, NonPrimeSummary, PartDrop, PartPlan, PartRecipe,
-    PlanetMission, PrimeSummary, Refinement, RefreshOutcome, RelicDetail, RelicService,
-    ResourceDetail, ResourceMission, ResourceSpot, Source, logging,
+    AppDirs, ArsenalKind, ArsenalPlan, ChanceSettings, DarkSectorMission, DropEntry, FarmOption,
+    MissionOption, NonPrimeSummary, PartDrop, PartPlan, PartRecipe, PlanetMission, PrimeSummary,
+    Refinement, RefreshOutcome, RelicDetail, RelicService, ResourceDetail, ResourceMission,
+    ResourceSpot, Source, logging,
 };
 
 #[derive(Debug, Parser)]
@@ -645,7 +646,7 @@ fn print_resource(out: &mut impl Write, d: &ResourceDetail) -> io::Result<()> {
             out,
             "  {:>6.2}%  {}  [{}; {:.2} per reward]",
             drop.mission.chance,
-            describe_resource_place(&drop.mission),
+            describe::resource_mission(&drop.mission),
             stacks.join(", "),
             drop.expected_amount
         )?;
@@ -677,8 +678,10 @@ fn print_relic(out: &mut impl Write, d: &RelicDetail) -> io::Result<()> {
     writeln!(out, "{} ({status})", d.relic)?;
     if !d.vaulted {
         let best = |m: &Option<MissionOption>| {
-            m.as_ref()
-                .map(|m| format!("{}: {:.2}% per reward", describe_mission(m), m.relic_chance))
+            m.as_ref().map(|m| {
+                let chance = describe::percent(m.relic_chance);
+                format!("{}: {chance} per reward", describe::mission(m))
+            })
         };
         writeln!(out, "  ideal:     {}", best(&d.ideal).unwrap_or_default())?;
         let preferred = best(&d.preferred).unwrap_or_else(|| {
@@ -711,7 +714,7 @@ fn print_relic(out: &mut impl Write, d: &RelicDetail) -> io::Result<()> {
     if !d.sources.is_empty() {
         writeln!(out, "\n  where to farm:")?;
         for m in &d.sources {
-            writeln!(out, "  {:>7.2}%  {}", m.relic_chance, describe_mission(m))?;
+            writeln!(out, "  {:>7.2}%  {}", m.relic_chance, describe::mission(m))?;
         }
     }
     Ok(())
@@ -726,22 +729,14 @@ fn join_or_none<'a>(items: impl IntoIterator<Item = &'a String>) -> String {
     }
 }
 
-fn describe_mission(m: &MissionOption) -> String {
-    let rotation = m
-        .rotation
-        .as_deref()
-        .map(|r| format!(", rotation {r}"))
-        .unwrap_or_default();
-    format!("{} ({}) {}{rotation}", m.node, m.planet, m.game_mode)
-}
-
+/// e.g. "Hepit · Void · Capture via Axi A6 Relic: 22.56% per reward (11% relic)".
 fn describe_farm(f: &FarmOption) -> String {
     format!(
-        "{} via {}: {:.2}% per reward ({:.2}% relic)",
-        describe_mission(&f.mission),
+        "{} via {}: {} per reward ({} relic)",
+        describe::mission(&f.mission),
         f.relic,
-        f.part_chance,
-        f.mission.relic_chance
+        describe::percent(f.part_chance),
+        describe::percent(f.mission.relic_chance)
     )
 }
 
@@ -832,7 +827,7 @@ fn print_plan(out: &mut impl Write, plan: &ArsenalPlan) -> io::Result<()> {
             let where_ = if r.vaulted {
                 "vaulted".to_string()
             } else {
-                r.ideal.as_ref().map(describe_mission).unwrap_or_default()
+                r.ideal.as_ref().map(describe::mission).unwrap_or_default()
             };
             writeln!(
                 out,
@@ -873,54 +868,24 @@ fn print_part_drops(out: &mut impl Write, plan: &ArsenalPlan, part: &PartPlan) -
         None => writeln!(out, "  preferred: (no mission of a preferred type)")?,
     }
     for d in &part.drops {
-        writeln!(out, "  {:>6.2}%  {}", d.chance, describe_source(&d.source))?;
+        writeln!(
+            out,
+            "  {:>6.2}%  {} ({})",
+            d.chance,
+            describe::drop_source(&d.source),
+            describe::drop_source_kind(&d.source).to_lowercase()
+        )?;
     }
     Ok(())
 }
 
-/// e.g. "Tolstoj (Mercury) Assassination: 22.56% per reward".
+/// e.g. "Tolstoj · Mercury · Assassination: 22.56% per reward".
 fn describe_drop(d: &PartDrop) -> String {
-    let per = match d.source {
-        DropSource::Enemy { .. } => "per kill",
-        _ => "per reward",
-    };
-    format!("{}: {:.2}% {per}", describe_source(&d.source), d.chance)
-}
-
-/// e.g. "Tolstoj (Mercury) Assassination" or "Level 30 - 40 Orb Vallis Bounty, rotation
-/// A, Stage 3".
-fn describe_source(source: &DropSource) -> String {
-    let rotation = |r: &Option<String>| {
-        r.as_deref()
-            .map(|r| format!(", rotation {r}"))
-            .unwrap_or_default()
-    };
-    match source {
-        DropSource::Mission {
-            planet,
-            node,
-            game_mode,
-            rotation: r,
-        } => format!("{node} ({planet}) {game_mode}{}", rotation(r)),
-        DropSource::Bounty {
-            bounty,
-            rotation: r,
-            stage,
-        } => {
-            let stage = stage
-                .as_deref()
-                .map(|s| format!(", {s}"))
-                .unwrap_or_default();
-            format!("{bounty}{}{stage}", rotation(r))
-        }
-        DropSource::Enemy { enemy } => format!("{enemy} (enemy)"),
-        DropSource::Key { key, rotation: r } => format!("{key} (key){}", rotation(r)),
-        DropSource::Special {
-            mission,
-            rotation: r,
-        } => format!("{mission}{}", rotation(r)),
-        DropSource::Sortie => "Sortie".to_owned(),
-    }
+    format!(
+        "{}: {}",
+        describe::drop_source(&d.source),
+        describe::drop_chance(d)
+    )
 }
 
 fn print_recipe(out: &mut impl Write, recipe: &PartRecipe) -> io::Result<()> {
@@ -978,55 +943,33 @@ fn describe_resource_spot(spot: &ResourceSpot) -> String {
     }
 }
 
-/// "Ani (Void) Survival: enemy level 20-25".
+/// "Ani · Void · Survival: enemy level 20–25".
 fn describe_planet_mission(m: &PlanetMission) -> String {
     format!(
-        "{} ({}) {}: {}",
-        m.node,
-        m.planet,
-        m.game_mode,
-        describe_levels(m.levels)
+        "{}: enemy {}",
+        describe::planet_mission(m),
+        describe::levels(m.levels)
     )
 }
 
-/// "enemy level 20-25".
-fn describe_levels(levels: Option<EnemyLevels>) -> String {
-    match levels {
-        Some(l) => format!("enemy level {}-{}", l.min, l.max),
-        None => "enemy level unknown".to_owned(),
-    }
-}
-
-/// "Zabala (Eris Mortem) Dark Sector Survival: +30% resource drop chance, enemy level
-/// 35-45".
+/// "Zabala · Eris Mortem · Dark Sector Survival: +30% resource drop chance, enemy level
+/// 35–45".
 fn describe_dark_sector(d: &DarkSectorMission) -> String {
     format!(
-        "{} ({}) Dark Sector {}: +{}% resource drop chance, {}",
-        d.node,
-        d.planet,
-        d.game_mode,
+        "{}: +{}% resource drop chance, enemy {}",
+        describe::dark_sector(d),
         d.resource_bonus,
-        describe_levels(d.levels)
+        describe::levels(d.levels)
     )
 }
 
-/// "Marduk (Caches) (Void) Caches, rotation B: 15.18% per reward".
+/// "Marduk · Void · Caches · Rot. B: 15.18% per reward".
 fn describe_resource_mission(m: &ResourceMission) -> String {
     format!(
-        "{}: {:.2}% per reward",
-        describe_resource_place(m),
-        m.chance
+        "{}: {} per reward",
+        describe::resource_mission(m),
+        describe::percent(m.chance)
     )
-}
-
-/// "Marduk (Caches) (Void) Caches, rotation B".
-fn describe_resource_place(m: &ResourceMission) -> String {
-    let rotation = m
-        .rotation
-        .as_deref()
-        .map(|r| format!(", rotation {r}"))
-        .unwrap_or_default();
-    format!("{} ({}) {}{rotation}", m.node, m.planet, m.game_mode)
 }
 
 fn print_table(out: &mut impl Write, drops: &[DropEntry]) -> io::Result<()> {

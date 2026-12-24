@@ -6,9 +6,10 @@ use eframe::egui::{self, RichText};
 use jiff::Timestamp;
 use relicview_core::worldstate::{GameEvent, WorldState};
 
-use super::{ends, none_now, section, two_columns, when_text};
-use crate::ui::format;
-use crate::ui::theme::{self, ColorRole};
+use super::shared_lib::cards::{none_now, section, two_columns};
+use super::shared_lib::times::{ends, when_text};
+use crate::ui::shared_lib::format;
+use crate::ui::shared_lib::theme::{self, ColorRole};
 
 pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
     two_columns(

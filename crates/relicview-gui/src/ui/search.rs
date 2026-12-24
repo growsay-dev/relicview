@@ -4,9 +4,10 @@ use eframe::egui::{self, RichText};
 use relicview_core::squad::{chance_for_squad, is_relic_place};
 use relicview_core::{DropEntry, SearchResult, Source};
 
-use super::chance_picker;
+use super::shared_lib::chance_picker;
+use super::shared_lib::table;
+use super::shared_lib::theme::{self, ColorRole};
 use super::tasks::{Event, Tasks};
-use super::theme::{self, ColorRole};
 
 #[derive(Default)]
 pub struct SearchPage {
@@ -36,12 +37,7 @@ impl SearchPage {
     /// `players` is the squad-size preference; it applies to relic rows only.
     pub fn show(&mut self, ui: &mut egui::Ui, tasks: &Tasks, players: &mut u8) {
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Search")
-                    .size(theme::PAGE_TITLE_SIZE)
-                    .strong()
-                    .color(theme::color(ui, ColorRole::Heading)),
-            );
+            ui.label(theme::page_title_text(ui, "Search"));
             chance_picker::show_players_at_right(ui, "search", players);
         });
         ui.weak("Search every drop table by relic, item or mission name.");
@@ -82,39 +78,31 @@ impl SearchPage {
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             theme::card(ui, |ui| {
                 let chance_color = theme::color(ui, ColorRole::Chance);
-                egui::Grid::new("search_results")
-                    .striped(true)
-                    .num_columns(4)
-                    .spacing([20.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.strong("Place");
-                        ui.strong("Item");
-                        ui.strong("Rarity");
-                        ui.strong("Chance");
-                        ui.end_row();
-                        for d in &self.results {
-                            match theme::tier(ui, &d.place) {
-                                Some(color) => ui.label(RichText::new(&d.place).color(color)),
-                                None => ui.label(&d.place),
-                            };
-                            ui.strong(&d.item);
-                            let rarity = d.rarity.as_deref().unwrap_or("-");
-                            match theme::rarity(ui, rarity) {
-                                Some(color) => ui.label(RichText::new(rarity).color(color)),
-                                None => ui.weak(rarity),
-                            };
-                            if is_relic_place(&d.place) {
-                                let squad_chance = chance_for_squad(d.chance, *players);
-                                let text = format!("{squad_chance:.2}%");
-                                ui.label(RichText::new(text).color(chance_color))
-                                    .on_hover_text(format!("{:.2}% for one relic", d.chance));
-                            } else {
-                                let text = format!("{:.2}%", d.chance);
-                                ui.label(RichText::new(text).color(chance_color));
-                            }
-                            ui.end_row();
+                let headers = ["Place", "Item", "Rarity", "Chance"];
+                table::show(ui, "search_results", &headers, |ui| {
+                    for d in &self.results {
+                        match theme::tier(ui, &d.place) {
+                            Some(color) => ui.label(RichText::new(&d.place).color(color)),
+                            None => ui.label(&d.place),
+                        };
+                        ui.strong(&d.item);
+                        let rarity = d.rarity.as_deref().unwrap_or("-");
+                        match theme::rarity(ui, rarity) {
+                            Some(color) => ui.label(RichText::new(rarity).color(color)),
+                            None => ui.weak(rarity),
+                        };
+                        if is_relic_place(&d.place) {
+                            let squad_chance = chance_for_squad(d.chance, *players);
+                            let text = format!("{squad_chance:.2}%");
+                            ui.label(RichText::new(text).color(chance_color))
+                                .on_hover_text(format!("{:.2}% for one relic", d.chance));
+                        } else {
+                            let text = format!("{:.2}%", d.chance);
+                            ui.label(RichText::new(text).color(chance_color));
                         }
-                    });
+                        ui.end_row();
+                    }
+                });
             });
         });
     }

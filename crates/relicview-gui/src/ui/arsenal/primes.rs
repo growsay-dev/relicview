@@ -12,15 +12,16 @@ use relicview_core::{
     Resurgence,
 };
 
-use crate::ui::chance_picker;
-use crate::ui::farming;
-use crate::ui::format;
-use crate::ui::images;
-use crate::ui::list_order::{self, SourceGroup};
 use crate::ui::nav::Nav;
-use crate::ui::sections;
+use crate::ui::shared_lib::chance_picker;
+use crate::ui::shared_lib::farming;
+use crate::ui::shared_lib::format;
+use crate::ui::shared_lib::images;
+use crate::ui::shared_lib::list_order::{self, SourceGroup};
+use crate::ui::shared_lib::sections;
+use crate::ui::shared_lib::table;
+use crate::ui::shared_lib::theme::{self, ColorRole};
 use crate::ui::tasks::{ArsenalLists, Tasks};
-use crate::ui::theme::{self, ColorRole};
 
 /// Picture sizes, in points.
 const PORTRAIT_SIZE: f32 = 120.0;
@@ -357,7 +358,7 @@ impl PrimesPage {
         let Some(name) = &self.selected else {
             ui.centered_and_justified(|ui| {
                 match &self.error {
-                    Some(e) => ui.colored_label(ui.visuals().error_fg_color, e),
+                    Some(e) => theme::error_label(ui, e),
                     None => ui.weak(format!("Select a {}.", self.kind.description())),
                 };
             });
@@ -468,7 +469,7 @@ impl PrimesPage {
             ui.label(RichText::new(note).color(theme::prime_legends(ui)));
         }
         if let Some(e) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, e);
+            theme::error_label(ui, e);
         }
         let nav = self.resurgence_banner(ui, name);
         // Preferred mission types only matter if something can be farmed.
@@ -596,48 +597,37 @@ fn show_part(
         .collect();
     theme::card(ui, |ui| {
         part_heading(ui, tasks, plan, part);
-        egui::Grid::new(("best", &part.item))
-            .num_columns(2)
-            .spacing([12.0, 4.0])
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new("Ideal")
-                        .strong()
-                        .color(theme::color(ui, ColorRole::Good)),
-                )
+        table::label_grid(ui, ("best", &part.item), |ui| {
+            farming::ideal_label(ui)
                 .on_hover_text("The best place to farm this part, whatever the mission type");
-                if part.ideal.is_none() && !in_resurgence.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "Vaulted, but in Prime Resurgence: {}",
-                            in_resurgence.join(", ")
-                        ))
-                        .color(theme::resurgence(ui)),
-                    );
-                } else {
-                    farm_line(
-                        ui,
-                        part.ideal.as_ref(),
-                        part,
-                        refinement,
-                        "All relics for this part are vaulted.",
-                    );
-                }
-                ui.end_row();
+            if part.ideal.is_none() && !in_resurgence.is_empty() {
                 ui.label(
-                    RichText::new("Preferred")
-                        .strong()
-                        .color(theme::color(ui, ColorRole::Link)),
-                )
+                    RichText::new(format!(
+                        "Vaulted, but in Prime Resurgence: {}",
+                        in_resurgence.join(", ")
+                    ))
+                    .color(theme::resurgence(ui)),
+                );
+            } else {
+                farm_line(
+                    ui,
+                    part.ideal.as_ref(),
+                    part,
+                    refinement,
+                    "All relics for this part are vaulted.",
+                );
+            }
+            ui.end_row();
+            farming::preferred_label(ui)
                 .on_hover_text("The best place among your preferred mission types");
-                let missing = if has_prefs {
-                    "None of your preferred mission types drop these relics."
-                } else {
-                    "Set preferred mission types in Settings."
-                };
-                farm_line(ui, part.preferred.as_ref(), part, refinement, missing);
-                ui.end_row();
-            });
+            let missing = if has_prefs {
+                "None of your preferred mission types drop these relics."
+            } else {
+                farming::NO_PREFERRED_TYPES
+            };
+            farm_line(ui, part.preferred.as_ref(), part, refinement, missing);
+            ui.end_row();
+        });
         ui.add_space(4.0);
         let title = format!("Relics ({})", part.relics.len());
         let nav = sections::expandable(ui, title, ("relics", &part.item))
@@ -722,32 +712,20 @@ fn show_dropped_part(
             };
             ui.weak(note);
         } else {
-            egui::Grid::new(("best_drop", &part.item))
-                .num_columns(2)
-                .spacing([12.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new("Ideal")
-                            .strong()
-                            .color(theme::color(ui, ColorRole::Good)),
-                    )
-                    .on_hover_text("The place most likely to give this part");
-                    drop_line(ui, part.best_drop.as_ref(), "");
-                    ui.end_row();
-                    ui.label(
-                        RichText::new("Preferred")
-                            .strong()
-                            .color(theme::color(ui, ColorRole::Link)),
-                    )
+            table::label_grid(ui, ("best_drop", &part.item), |ui| {
+                farming::ideal_label(ui).on_hover_text("The place most likely to give this part");
+                drop_line(ui, part.best_drop.as_ref(), "");
+                ui.end_row();
+                farming::preferred_label(ui)
                     .on_hover_text("The most likely mission of your preferred mission types");
-                    let missing = if has_prefs {
-                        "No mission of your preferred mission types gives it."
-                    } else {
-                        "Set preferred mission types in Settings."
-                    };
-                    drop_line(ui, part.preferred_drop.as_ref(), missing);
-                    ui.end_row();
-                });
+                let missing = if has_prefs {
+                    "No mission of your preferred mission types gives it."
+                } else {
+                    farming::NO_PREFERRED_TYPES
+                };
+                drop_line(ui, part.preferred_drop.as_ref(), missing);
+                ui.end_row();
+            });
             ui.add_space(4.0);
             let title = format!("Where it drops ({})", part.drops.len());
             sections::expandable(ui, title, ("drops", &part.item)).show(ui, |ui| {
@@ -784,34 +762,26 @@ fn drop_table(ui: &mut egui::Ui, plan: &ArsenalPlan, part: &PartPlan) {
             .game_mode()
             .is_some_and(|mode| plan.preferred_types.iter().any(|p| p == mode))
     };
-    egui::Grid::new(("drop_table", &part.item))
-        .striped(true)
-        .num_columns(3)
-        .spacing([16.0, 4.0])
-        .show(ui, |ui| {
-            for h in ["Where", "Kind", "Chance"] {
-                ui.strong(h);
+    let headers = ["Where", "Kind", "Chance"];
+    table::show(ui, ("drop_table", &part.item), &headers, |ui| {
+        for drop in &part.drops {
+            let place = RichText::new(format::drop_source(&drop.source));
+            let place = if preferred(drop) {
+                place.strong().color(theme::color(ui, ColorRole::Link))
+            } else {
+                place
+            };
+            let response = ui.label(place);
+            if let Some(mode) = drop.source.game_mode() {
+                response.on_hover_text(format::rotation_hint(mode, drop.source.rotation()));
             }
+            ui.weak(format::drop_source_kind(&drop.source));
+            ui.label(
+                RichText::new(format::drop_chance(drop)).color(theme::color(ui, ColorRole::Chance)),
+            );
             ui.end_row();
-            for drop in &part.drops {
-                let place = RichText::new(format::drop_source(&drop.source));
-                let place = if preferred(drop) {
-                    place.strong().color(theme::color(ui, ColorRole::Link))
-                } else {
-                    place
-                };
-                let response = ui.label(place);
-                if let Some(mode) = drop.source.game_mode() {
-                    response.on_hover_text(format::rotation_hint(mode, drop.source.rotation()));
-                }
-                ui.weak(format::drop_source_kind(&drop.source));
-                ui.label(
-                    RichText::new(format::drop_chance(drop))
-                        .color(theme::color(ui, ColorRole::Chance)),
-                );
-                ui.end_row();
-            }
-        });
+        }
+    });
 }
 
 /// The box above the parts: what the whole Prime takes to build, every part's
@@ -877,32 +847,23 @@ fn show_recipe(
         format::count(recipe.credits)
     );
     let section = sections::expandable(ui, title, ("resources", id)).show(ui, |ui| {
-        egui::Grid::new(("resource_table", id))
-            .striped(true)
-            // As tall as the icons, so every cell is centered beside them.
-            .min_row_height(RESOURCE_ICON_SIZE)
-            .num_columns(6)
-            .spacing([16.0, 4.0])
-            .show(ui, |ui| {
-                for h in [
-                    "", // above the icons
-                    "Resource",
-                    "Planets",
-                    "Suggested mission",
-                    "Preferred mission",
-                    "Enemy",
-                ] {
-                    ui.strong(h);
-                }
+        let headers = [
+            "", // above the icons
+            "Resource",
+            "Planets",
+            "Suggested mission",
+            "Preferred mission",
+            "Enemy",
+        ];
+        let id = ("resource_table", id);
+        table::show_with_icons(ui, id, &headers, RESOURCE_ICON_SIZE, |ui| {
+            let mut nav = None;
+            for need in &recipe.resources {
+                nav = resource_row(ui, tasks, need, has_prefs).or(nav);
                 ui.end_row();
-                let mut nav = None;
-                for need in &recipe.resources {
-                    nav = resource_row(ui, tasks, need, has_prefs).or(nav);
-                    ui.end_row();
-                }
-                nav
-            })
-            .inner
+            }
+            nav
+        })
     });
     clicked_prime.or(section.body_returned.flatten())
 }
@@ -935,7 +896,7 @@ fn resource_row(
     let no_preferred = if has_prefs {
         "No Dark Sector or mission reward of your preferred mission types gives it."
     } else {
-        "Set preferred mission types in Settings."
+        farming::NO_PREFERRED_TYPES
     };
     for (spot, missing) in [
         (
@@ -1010,33 +971,23 @@ fn relic_table(
     refinement: Refinement,
     resurgence: Option<&Resurgence>,
 ) -> Option<Nav> {
-    egui::Grid::new(("relic_table", &part.item))
-        .striped(true)
-        // As tall as the icons, so every cell is centered beside them.
-        .min_row_height(RELIC_ICON_SIZE)
-        // The icons have a column of their own (see `relic_row`).
-        .num_columns(6)
-        .spacing([16.0, 4.0])
-        .show(ui, |ui| {
-            for h in [
-                "", // above the icons
-                "Relic",
-                "Rarity",
-                refinement.name(),
-                "Ideal mission",
-                "Preferred mission",
-            ] {
-                ui.strong(h);
-            }
+    let headers = [
+        "", // above the icons (see `relic_row`)
+        "Relic",
+        "Rarity",
+        refinement.name(),
+        "Ideal mission",
+        "Preferred mission",
+    ];
+    let id = ("relic_table", &part.item);
+    table::show_with_icons(ui, id, &headers, RELIC_ICON_SIZE, |ui| {
+        let mut nav = None;
+        for r in &part.relics {
+            nav = relic_row(ui, tasks, r, refinement, resurgence).or(nav);
             ui.end_row();
-            let mut nav = None;
-            for r in &part.relics {
-                nav = relic_row(ui, tasks, r, refinement, resurgence).or(nav);
-                ui.end_row();
-            }
-            nav
-        })
-        .inner
+        }
+        nav
+    })
 }
 
 fn relic_row(

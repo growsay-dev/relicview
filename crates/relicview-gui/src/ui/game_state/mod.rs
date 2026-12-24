@@ -14,21 +14,20 @@ mod challenges;
 mod fissures;
 mod missions;
 mod overview;
+mod shared_lib;
 mod traders;
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, RichText, WidgetText, text::LayoutJob};
+use eframe::egui;
 use jiff::Timestamp;
 use relicview_core::Resurgence;
 use relicview_core::worldstate::WorldState;
 
-use super::format;
 use super::nav::Nav;
-use super::sections;
+use super::shared_lib::format;
 use super::tabs::{self, Tab};
 use super::tasks::Tasks;
-use super::theme::{self, ColorRole};
 
 /// How often the world state is downloaded while the page is open.
 const REFRESH_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -245,150 +244,4 @@ impl GameStatePage {
             );
         }
     }
-}
-
-// ---- Shared by the tabs ---------------------------------------------------------------
-
-/// The width of a "mission type / place" cell, so place names like "Beacon Shield Ring
-/// (Venus)" stay on one line.
-const PLACE_WIDTH: f32 = 240.0;
-
-/// The narrowest a page can be and still get two columns from [`two_columns`].
-const TWO_COLUMNS_MIN_WIDTH: f32 = 880.0;
-
-/// Two columns of cards side by side, or one under the other on a narrow window.
-fn two_columns(
-    ui: &mut egui::Ui,
-    left: impl FnOnce(&mut egui::Ui),
-    right: impl FnOnce(&mut egui::Ui),
-) {
-    if ui.available_width() < TWO_COLUMNS_MIN_WIDTH {
-        left(ui);
-        right(ui);
-        return;
-    }
-    // Columns lay out "justified", which would stretch wrapped text to both edges.
-    let plain = egui::Layout::top_down(egui::Align::Min);
-    ui.columns_const(|[left_column, right_column]| {
-        left_column.with_layout(plain, left);
-        right_column.with_layout(plain, right);
-    });
-}
-
-/// A titled card around one section.
-fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    section_with(ui, title, None::<String>, body);
-}
-
-/// A titled card with a note next to the title, e.g. when it resets ([`when_text`]).
-/// Plain text notes are in the secondary text color.
-fn section_with<N: Into<WidgetText>>(
-    ui: &mut egui::Ui,
-    title: &str,
-    note: Option<N>,
-    body: impl FnOnce(&mut egui::Ui),
-) {
-    theme::card(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(theme::card_title(ui, title));
-            if let Some(note) = note {
-                note_label(ui, note);
-            }
-        });
-        ui.add_space(4.0);
-        body(ui);
-    });
-}
-
-/// A titled box like [`section_with`] that opens and closes (click the arrow or the
-/// title) and remembers how the user left it. `id` names it for that, so it must stay
-/// the same between runs even if the title changes (e.g. with the season).
-fn collapsible_with<N: Into<WidgetText>>(
-    ui: &mut egui::Ui,
-    id: &str,
-    title: &str,
-    note: Option<N>,
-    body: impl FnOnce(&mut egui::Ui),
-) {
-    let title = theme::card_title(ui, title);
-    collapsible_card(ui, id, title, note, body);
-}
-
-/// [`collapsible_with`] with a title styled by the caller, e.g. in a relic tier's color.
-fn collapsible_card<N: Into<WidgetText>>(
-    ui: &mut egui::Ui,
-    id: &str,
-    title: RichText,
-    note: Option<N>,
-    body: impl FnOnce(&mut egui::Ui),
-) {
-    theme::card(ui, |ui| {
-        sections::with_header(
-            ui,
-            ("game_state", id),
-            sections::Start::AsSetting,
-            |ui| {
-                let title = ui.add(egui::Label::new(title).sense(egui::Sense::click()));
-                if let Some(note) = note {
-                    note_label(ui, note);
-                }
-                title
-            },
-            |ui| {
-                ui.add_space(4.0);
-                body(ui);
-            },
-        );
-    });
-}
-
-/// [`collapsible_with`] without a note, named by its title.
-fn collapsible(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    collapsible_with(ui, title, title, None::<String>, body);
-}
-
-/// A note beside a card's title: plain text in the secondary color, colored text as it is.
-fn note_label(ui: &mut egui::Ui, note: impl Into<WidgetText>) {
-    match note.into() {
-        WidgetText::Text(text) => {
-            ui.weak(text);
-        }
-        colored => {
-            ui.label(colored);
-        }
-    }
-}
-
-/// `lead` and "Mon Dec 28, 17:00" in the secondary text color, then "· in 3d 20h" in the
-/// countdown color ([`theme::countdown`]): the warning color once it's under an hour.
-fn when_text(ui: &egui::Ui, lead: &str, at: Timestamp, now: Timestamp) -> LayoutJob {
-    let secondary = theme::color(ui, ColorRole::SecondaryText);
-    let mut job = LayoutJob::default();
-    let mut add = |text: String, color: Color32| {
-        RichText::new(text).color(color).append_to(
-            &mut job,
-            ui.style(),
-            egui::FontSelection::Default,
-            egui::Align::Center,
-        );
-    };
-    add(format!("{lead}{} · ", format::local_time(at)), secondary);
-    add(
-        format!("in {}", format::countdown(now, at)),
-        theme::countdown(ui, now, at),
-    );
-    job
-}
-
-/// "Ends Mon Dec 28, 17:00 · in 3d 20h" as [`when_text`], or nothing without a time.
-fn ends(ui: &egui::Ui, at: Option<Timestamp>, now: Timestamp) -> LayoutJob {
-    match at {
-        Some(at) => when_text(ui, "Ends ", at, now),
-        None => LayoutJob::default(),
-    }
-}
-
-/// A weak "Nothing right now." style line.
-fn none_now(ui: &mut egui::Ui, text: &str) {
-    ui.weak(text);
 }

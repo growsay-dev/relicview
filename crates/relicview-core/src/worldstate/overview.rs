@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::json::{array, flag, number, reward_text, text, timestamp};
+use super::shared_lib::json::{array, flag, number, reward_text, text, timestamp};
 
 /// An active in-game event, e.g. a community operation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

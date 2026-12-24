@@ -581,11 +581,7 @@ impl RelicService {
     }
 
     async fn cached_recipes(&self) -> Result<Option<Recipes>> {
-        Ok(self
-            .db
-            .meta(RECIPES_KEY)
-            .await?
-            .and_then(|json| serde_json::from_str(&json).ok()))
+        self.db.meta_json(RECIPES_KEY).await
     }
 
     /// Download the crafting recipes (with the resource list and mission levels that go
@@ -644,9 +640,7 @@ impl RelicService {
         }
         let regions_json = export.file(&index, "ExportRegions_en.json").await?;
         recipes.node_levels = node_levels_from_export(&regions_json)?;
-        self.db
-            .set_meta(RECIPES_KEY, &serde_json::to_string(&recipes)?)
-            .await?;
+        self.db.set_meta_json(RECIPES_KEY, &recipes).await?;
         Ok(true)
     }
 
@@ -695,16 +689,10 @@ impl RelicService {
     /// state and caches it; if the API is unreachable, falls back to the cached copy.
     /// `None` if no rotation is active.
     pub async fn resurgence(&self) -> Result<Option<Resurgence>> {
-        let cached: Option<Resurgence> = self
-            .db
-            .meta(RESURGENCE_KEY)
-            .await?
-            .and_then(|json| serde_json::from_str(&json).ok());
+        let cached: Option<Resurgence> = self.db.meta_json(RESURGENCE_KEY).await?;
         let r = match self.fetch_resurgence(cached.as_ref()).await {
             Ok(r) => {
-                self.db
-                    .set_meta(RESURGENCE_KEY, &serde_json::to_string(&r)?)
-                    .await?;
+                self.db.set_meta_json(RESURGENCE_KEY, &r).await?;
                 Some(r)
             }
             Err(e) => {
@@ -726,17 +714,11 @@ impl RelicService {
         .await;
         match fetched {
             Ok(state) => {
-                self.db
-                    .set_meta(WORLD_STATE_KEY, &serde_json::to_string(&state)?)
-                    .await?;
+                self.db.set_meta_json(WORLD_STATE_KEY, &state).await?;
                 Ok(state)
             }
             Err(e) => {
-                let cached: Option<WorldState> = self
-                    .db
-                    .meta(WORLD_STATE_KEY)
-                    .await?
-                    .and_then(|json| serde_json::from_str(&json).ok());
+                let cached: Option<WorldState> = self.db.meta_json(WORLD_STATE_KEY).await?;
                 match cached {
                     Some(state) => {
                         tracing::warn!("game state request failed, using cache: {e:#}");
@@ -754,11 +736,7 @@ impl RelicService {
     /// and kept in the database; when offline, the kept copy is used. `None` if it has
     /// never been downloaded and can't be now.
     pub async fn item_images(&self) -> Result<Option<ItemImages>> {
-        let cached: Option<ItemImages> = self
-            .db
-            .meta(ITEM_IMAGES_KEY)
-            .await?
-            .and_then(|json| serde_json::from_str(&json).ok());
+        let cached: Option<ItemImages> = self.db.meta_json(ITEM_IMAGES_KEY).await?;
         let now = Timestamp::now();
         // Lists saved by an older version lack something (resource icons, weapon or
         // non-Prime pictures, Market prices): get a new one.
@@ -778,9 +756,7 @@ impl RelicService {
         };
         match fetched.await {
             Ok(images) => {
-                self.db
-                    .set_meta(ITEM_IMAGES_KEY, &serde_json::to_string(&images)?)
-                    .await?;
+                self.db.set_meta_json(ITEM_IMAGES_KEY, &images).await?;
                 Ok(Some(images))
             }
             Err(e) => {

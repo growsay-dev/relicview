@@ -6,21 +6,24 @@
 use eframe::egui::{self, RichText};
 use relicview_core::{ResourceDetail, ResourceMissionDrop, ResourceSummary};
 
-use crate::ui::farming;
-use crate::ui::format;
-use crate::ui::images;
 use crate::ui::nav::Nav;
-use crate::ui::sections;
+use crate::ui::shared_lib::farming;
+use crate::ui::shared_lib::format;
+use crate::ui::shared_lib::icon_list;
+use crate::ui::shared_lib::images;
+use crate::ui::shared_lib::sections;
+use crate::ui::shared_lib::table;
+use crate::ui::shared_lib::theme::{self, ColorRole};
 use crate::ui::tasks::Tasks;
-use crate::ui::theme::{self, ColorRole};
 
 /// Icon sizes, in points.
 const LIST_ICON_SIZE: f32 = 26.0;
 const HEADING_ICON_SIZE: f32 = 64.0;
 
-/// Text sizes next to the icons, a little bigger than normal text so the two line up.
+/// Text size next to the list's icons, a little bigger than normal text so the two line
+/// up.
 const LIST_TEXT_SIZE: f32 = 15.0;
-const HEADING_TEXT_SIZE: f32 = 24.0;
+/// Text size of a section card's title.
 const SECTION_TITLE_SIZE: f32 = 17.0;
 
 #[derive(Default)]
@@ -125,35 +128,33 @@ impl ResourcesPage {
             .collect();
 
         let mut clicked = None;
-        let row_height = LIST_ICON_SIZE.max(ui.spacing().interact_size.y);
-        egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+        let empty_note = self
+            .list
+            .is_empty()
+            .then_some("No resources yet. Drop data is downloading…");
+        icon_list::show(
             ui,
-            row_height,
+            LIST_ICON_SIZE,
             visible.len(),
-            |ui, range| {
-                // Rows must stay one line high for show_rows; long names are cut with "…".
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                if self.list.is_empty() {
-                    ui.weak("No resources yet. Drop data is downloading…");
-                }
-                for resource in &visible[range] {
-                    let selected = self.selected.as_ref() == Some(&resource.name);
-                    let resp = ui
-                        .horizontal(|ui| {
-                            let icon = tasks.images.resource_icon_name(&resource.name);
-                            images::show(ui, &tasks.images, icon.as_deref(), LIST_ICON_SIZE);
-                            let text = RichText::new(&resource.name).size(LIST_TEXT_SIZE);
-                            ui.selectable_label(selected, text)
-                        })
-                        .inner;
-                    let resp = match resource.used_in {
-                        0 => resp,
-                        1 => resp.on_hover_text("Used in 1 Prime part"),
-                        n => resp.on_hover_text(format!("Used in {n} Prime parts")),
-                    };
-                    if resp.clicked() && !selected {
-                        clicked = Some(resource.name.clone());
-                    }
+            empty_note,
+            |ui, index| {
+                let resource = visible[index];
+                let selected = self.selected.as_ref() == Some(&resource.name);
+                let resp = ui
+                    .horizontal(|ui| {
+                        let icon = tasks.images.resource_icon_name(&resource.name);
+                        images::show(ui, &tasks.images, icon.as_deref(), LIST_ICON_SIZE);
+                        let text = RichText::new(&resource.name).size(LIST_TEXT_SIZE);
+                        ui.selectable_label(selected, text)
+                    })
+                    .inner;
+                let resp = match resource.used_in {
+                    0 => resp,
+                    1 => resp.on_hover_text("Used in 1 Prime part"),
+                    n => resp.on_hover_text(format!("Used in {n} Prime parts")),
+                };
+                if resp.clicked() && !selected {
+                    clicked = Some(resource.name.clone());
                 }
             },
         );
@@ -173,12 +174,7 @@ impl ResourcesPage {
             images::show(ui, &tasks.images, icon.as_deref(), HEADING_ICON_SIZE);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(name)
-                            .size(HEADING_TEXT_SIZE)
-                            .strong()
-                            .color(theme::color(ui, ColorRole::Heading)),
-                    );
+                    ui.label(theme::page_title_text(ui, name));
                     if self.loading {
                         ui.spinner();
                     }
@@ -189,7 +185,7 @@ impl ResourcesPage {
             });
         });
         if let Some(e) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, e);
+            theme::error_label(ui, e);
         }
         let d = detail?;
 
@@ -213,11 +209,7 @@ impl ResourcesPage {
     }
 }
 
-/// A card with a large title, like the parts on an Arsenal page.
-fn section<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    theme::card(ui, add_contents)
-}
-
+/// A section card's title, as large as a part's on an Arsenal page.
 fn section_title(ui: &egui::Ui, text: impl Into<String>) -> RichText {
     RichText::new(text)
         .size(SECTION_TITLE_SIZE)
@@ -227,40 +219,37 @@ fn section_title(ui: &egui::Ui, text: impl Into<String>) -> RichText {
 /// The suggested place to farm it, as on Prime parts, and the same among the
 /// preferred mission types.
 fn where_to_farm_section(ui: &mut egui::Ui, d: &ResourceDetail) {
-    section(ui, |ui| {
+    theme::card(ui, |ui| {
         ui.label(section_title(ui, "Where to farm"));
         let no_preferred = if d.preferred_types.is_empty() {
-            "Set preferred mission types in Settings."
+            farming::NO_PREFERRED_TYPES
         } else {
             "No Dark Sector or mission reward of your preferred mission types gives it."
         };
-        egui::Grid::new("resource_where_to_farm")
-            .num_columns(2)
-            .spacing([12.0, 4.0])
-            .show(ui, |ui| {
-                for (label, spot, missing) in [
-                    (
-                        "Suggested",
-                        &d.suggested,
-                        "No Dark Sector or mission reward gives it.",
-                    ),
-                    ("Preferred", &d.preferred, no_preferred),
-                ] {
-                    ui.strong(label);
-                    match spot {
-                        Some(spot) => farming::resource_spot(ui, spot, &d.name),
-                        None => {
-                            ui.weak(missing);
-                        }
+        table::label_grid(ui, "resource_where_to_farm", |ui| {
+            for (label, spot, missing) in [
+                (
+                    "Suggested",
+                    &d.suggested,
+                    "No Dark Sector or mission reward gives it.",
+                ),
+                ("Preferred", &d.preferred, no_preferred),
+            ] {
+                ui.strong(label);
+                match spot {
+                    Some(spot) => farming::resource_spot(ui, spot, &d.name),
+                    None => {
+                        ui.weak(missing);
                     }
-                    ui.end_row();
                 }
-            });
+                ui.end_row();
+            }
+        });
     });
 }
 
 fn planets_section(ui: &mut egui::Ui, d: &ResourceDetail) {
-    section(ui, |ui| {
+    theme::card(ui, |ui| {
         ui.label(section_title(ui, "Planets"));
         match &d.planet_rarity {
             Some(rarity) => {
@@ -295,44 +284,37 @@ fn dark_sectors_table(ui: &mut egui::Ui, d: &ResourceDetail) {
          since it lasts as long as you like, then the biggest bonus. Your preferred \
          mission types are in bold.",
     );
-    egui::Grid::new("resource_dark_sectors_grid")
-        .striped(true)
-        .num_columns(5)
-        .spacing([16.0, 4.0])
-        .show(ui, |ui| {
-            for h in ["Mission", "Planet", "Type", "Resource bonus", "Enemy level"] {
-                ui.strong(h);
-            }
+    let headers = ["Mission", "Planet", "Type", "Resource bonus", "Enemy level"];
+    table::show(ui, "resource_dark_sectors_grid", &headers, |ui| {
+        for dark_sector in &d.dark_sectors {
+            let preferred = d.preferred_types.contains(&dark_sector.game_mode);
+            let text = |s: &str| {
+                if preferred {
+                    RichText::new(s).strong()
+                } else {
+                    RichText::new(s)
+                }
+            };
+            ui.label(text(&dark_sector.node));
+            ui.label(text(&dark_sector.planet));
+            ui.label(text(&format!("Dark Sector {}", dark_sector.game_mode)));
+            ui.label(text(&format!(
+                "+{}% drop chance",
+                dark_sector.resource_bonus
+            )));
+            let levels = match dark_sector.levels {
+                Some(l) => format!("{}–{}", l.min, l.max),
+                None => "Unknown".to_owned(),
+            };
+            ui.label(text(&levels));
             ui.end_row();
-            for dark_sector in &d.dark_sectors {
-                let preferred = d.preferred_types.contains(&dark_sector.game_mode);
-                let text = |s: &str| {
-                    if preferred {
-                        RichText::new(s).strong()
-                    } else {
-                        RichText::new(s)
-                    }
-                };
-                ui.label(text(&dark_sector.node));
-                ui.label(text(&dark_sector.planet));
-                ui.label(text(&format!("Dark Sector {}", dark_sector.game_mode)));
-                ui.label(text(&format!(
-                    "+{}% drop chance",
-                    dark_sector.resource_bonus
-                )));
-                let levels = match dark_sector.levels {
-                    Some(l) => format!("{}–{}", l.min, l.max),
-                    None => "Unknown".to_owned(),
-                };
-                ui.label(text(&levels));
-                ui.end_row();
-            }
-        });
+        }
+    });
 }
 
 /// Returns the Prime to open if one was clicked.
 fn used_in_section(ui: &mut egui::Ui, d: &ResourceDetail) -> Option<Nav> {
-    section(ui, |ui| {
+    theme::card(ui, |ui| {
         let title = section_title(ui, format!("Used in ({})", d.used_in.len()));
         if d.used_in.is_empty() {
             ui.label(title);
@@ -342,25 +324,18 @@ fn used_in_section(ui: &mut egui::Ui, d: &ResourceDetail) -> Option<Nav> {
         sections::expandable(ui, title, "resource_used_in")
             .show(ui, |ui| {
                 let mut nav = None;
-                egui::Grid::new("resource_used_in_grid")
-                    .striped(true)
-                    .num_columns(3)
-                    .spacing([16.0, 4.0])
-                    .show(ui, |ui| {
-                        for h in ["Prime", "Part", "Amount"] {
-                            ui.strong(h);
+                let headers = ["Prime", "Part", "Amount"];
+                table::show(ui, "resource_used_in_grid", &headers, |ui| {
+                    for u in &d.used_in {
+                        let link = ui.link(&u.prime).on_hover_text("Open in Arsenal");
+                        if link.clicked() {
+                            nav = Some(Nav::Prime(u.prime.clone()));
                         }
+                        ui.label(&u.part);
+                        ui.label(format::count(u.count));
                         ui.end_row();
-                        for u in &d.used_in {
-                            let link = ui.link(&u.prime).on_hover_text("Open in Arsenal");
-                            if link.clicked() {
-                                nav = Some(Nav::Prime(u.prime.clone()));
-                            }
-                            ui.label(&u.part);
-                            ui.label(format::count(u.count));
-                            ui.end_row();
-                        }
-                    });
+                    }
+                });
                 nav
             })
             .body_returned
@@ -369,7 +344,7 @@ fn used_in_section(ui: &mut egui::Ui, d: &ResourceDetail) -> Option<Nav> {
 }
 
 fn missions_section(ui: &mut egui::Ui, d: &ResourceDetail) {
-    section(ui, |ui| {
+    theme::card(ui, |ui| {
         let title = section_title(ui, format!("Mission rewards ({})", d.missions.len()));
         if d.missions.is_empty() {
             ui.label(title);
@@ -382,23 +357,16 @@ fn missions_section(ui: &mut egui::Ui, d: &ResourceDetail) {
                  average is how much one reward gives on average. Your preferred mission \
                  types are in bold.",
             );
-            egui::Grid::new("resource_missions_grid")
-                .striped(true)
-                .num_columns(7)
-                .spacing([16.0, 4.0])
-                .show(ui, |ui| {
-                    for h in [
-                        "Mission", "Planet", "Type", "Rotation", "Chance", "Amounts", "Average",
-                    ] {
-                        ui.strong(h);
-                    }
+            let headers = [
+                "Mission", "Planet", "Type", "Rotation", "Chance", "Amounts", "Average",
+            ];
+            table::show(ui, "resource_missions_grid", &headers, |ui| {
+                for drop in &d.missions {
+                    let preferred = d.preferred_types.contains(&drop.mission.game_mode);
+                    mission_row(ui, drop, preferred);
                     ui.end_row();
-                    for drop in &d.missions {
-                        let preferred = d.preferred_types.contains(&drop.mission.game_mode);
-                        mission_row(ui, drop, preferred);
-                        ui.end_row();
-                    }
-                });
+                }
+            });
         });
     });
 }
@@ -447,7 +415,7 @@ fn mission_row(ui: &mut egui::Ui, drop: &ResourceMissionDrop, preferred: bool) {
 }
 
 fn enemies_section(ui: &mut egui::Ui, d: &ResourceDetail) {
-    section(ui, |ui| {
+    theme::card(ui, |ui| {
         let title = section_title(ui, format!("Enemy drops ({})", d.enemies.len()));
         if d.enemies.is_empty() {
             ui.label(title);
@@ -455,20 +423,14 @@ fn enemies_section(ui: &mut egui::Ui, d: &ResourceDetail) {
             return;
         }
         sections::expandable(ui, title, "resource_enemies").show(ui, |ui| {
-            egui::Grid::new("resource_enemies_grid")
-                .striped(true)
-                .num_columns(2)
-                .spacing([16.0, 4.0])
-                .show(ui, |ui| {
-                    ui.strong("Enemy");
-                    ui.strong("Chance per kill");
+            let headers = ["Enemy", "Chance per kill"];
+            table::show(ui, "resource_enemies_grid", &headers, |ui| {
+                for e in &d.enemies {
+                    ui.label(&e.enemy);
+                    ui.label(format::percent(e.chance));
                     ui.end_row();
-                    for e in &d.enemies {
-                        ui.label(&e.enemy);
-                        ui.label(format::percent(e.chance));
-                        ui.end_row();
-                    }
-                });
+                }
+            });
         });
     });
 }

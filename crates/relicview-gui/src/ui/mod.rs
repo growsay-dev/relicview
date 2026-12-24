@@ -4,24 +4,18 @@
 //! no widget objects or listeners. Slow work runs in the background via [`tasks::Tasks`].
 
 mod arsenal;
-mod chance_picker;
-mod farming;
-mod format;
 pub(crate) mod game_state;
 mod history;
 mod icons;
-mod images;
 mod links;
-mod list_order;
 mod nav;
 mod relics;
 mod screenshot;
 mod search;
-mod sections;
 mod settings;
+mod shared_lib;
 mod tabs;
 mod tasks;
-mod theme;
 mod update;
 mod wiki;
 
@@ -36,6 +30,7 @@ use arsenal::primes::ListSettings;
 use history::{History, Location};
 use nav::{Nav, Page};
 use settings::SettingsAction;
+use shared_lib::{format, sections, theme};
 use tasks::{Event, Tasks};
 use update::{CheckTrigger, Updates};
 

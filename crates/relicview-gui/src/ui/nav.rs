@@ -3,7 +3,7 @@
 use eframe::egui::{self, Align2, FontId, Rect, Sense, pos2, vec2};
 
 use super::icons::{self, Icon};
-use super::theme::{self, ColorRole};
+use super::shared_lib::theme::{self, ColorRole};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {

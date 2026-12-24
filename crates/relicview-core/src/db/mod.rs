@@ -8,6 +8,8 @@ use std::path::Path;
 use std::str::FromStr;
 
 use anyhow::Result;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 
 use crate::config::DbConfig;
@@ -290,6 +292,20 @@ impl Database {
         Ok(())
     }
 
+    /// A cached value saved with [`Self::set_meta_json`]. `None` if there's none, or if it
+    /// can't be read (e.g. saved by a version that stored something else there).
+    pub async fn meta_json<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        Ok(self
+            .meta(key)
+            .await?
+            .and_then(|json| serde_json::from_str(&json).ok()))
+    }
+
+    /// Save `value` as JSON, to read back with [`Self::meta_json`].
+    pub async fn set_meta_json<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
+        self.set_meta(key, &serde_json::to_string(value)?).await
+    }
+
     /// Version of the imported dump, if any has been imported.
     pub async fn data_info(&self) -> Result<Option<DataInfo>> {
         let row: Option<(String,)> =
@@ -397,12 +413,11 @@ impl Database {
         .await?)
     }
 
-    /// Mission types (game modes) of non-event missions that drop at least one relic.
     /// Mission rewards that may be one of `resources`, in any stack size ("Neurodes",
     /// "2X Neurodes"). Event and Conclave (player-versus-player) missions are left out.
     /// May include a few other items; [`crate::resources::farm`] picks the right ones.
     pub async fn resource_rewards(&self, resources: &[String]) -> Result<Vec<RewardRow>> {
-        let rows: Vec<(String, String, String, String, Option<String>, f64)> = sqlx::query_as(
+        Ok(sqlx::query_as(
             "SELECT mr.item, m.planet, m.node, m.game_mode, mr.rotation, mr.chance
              FROM mission_rewards mr JOIN missions m ON m.id = mr.mission_id
              WHERE m.is_event = 0 AND m.game_mode <> 'Conclave'
@@ -413,39 +428,18 @@ impl Database {
         )
         .bind(serde_json::to_string(resources)?)
         .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(item, planet, node, game_mode, rotation, chance)| RewardRow {
-                    item,
-                    planet,
-                    node,
-                    game_mode,
-                    rotation,
-                    chance,
-                },
-            )
-            .collect())
+        .await?)
     }
 
     /// Enemies that drop one of `resources` themselves.
     pub async fn enemy_resource_drops(&self, resources: &[String]) -> Result<Vec<EnemyRow>> {
-        let rows: Vec<(String, String, f64)> = sqlx::query_as(
-            "SELECT enemy, resource, chance FROM enemy_resource_drops
+        Ok(sqlx::query_as(
+            "SELECT enemy, resource AS item, chance FROM enemy_resource_drops
              WHERE resource IN (SELECT value FROM json_each(?))",
         )
         .bind(serde_json::to_string(resources)?)
         .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(enemy, item, chance)| EnemyRow {
-                enemy,
-                item,
-                chance,
-            })
-            .collect())
+        .await?)
     }
 
     /// Every resource an enemy drops, by name.
@@ -562,6 +556,7 @@ impl Database {
         Ok(rows)
     }
 
+    /// Mission types (game modes) of non-event missions that drop at least one relic.
     pub async fn relic_mission_types(&self) -> Result<Vec<String>> {
         let rows: Vec<(String,)> = sqlx::query_as(
             "SELECT DISTINCT m.game_mode FROM missions m

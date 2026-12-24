@@ -14,8 +14,8 @@ use relicview_core::{
 };
 use tokio::runtime::Handle;
 
-use super::images::ImageCache;
-use super::sections;
+use super::shared_lib::images::ImageCache;
+use super::shared_lib::sections;
 use super::update::CheckTrigger;
 
 /// Every warframe and weapon, for the Arsenal tabs.
@@ -113,12 +113,7 @@ impl Tasks {
         F: FnOnce(Updater) -> Fut,
         Fut: Future<Output = Event> + Send + 'static,
     {
-        let fut = job(self.updater.clone());
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        self.rt.spawn(async move {
-            let _ = tx.send(fut.await);
-            ctx.request_repaint();
-        });
+        self.deliver(job(self.updater.clone()));
     }
 
     /// Delete files left over from the last update (nothing is reported back).
@@ -144,11 +139,17 @@ impl Tasks {
         F: FnOnce(RelicService) -> Fut,
         Fut: Future<Output = Event> + Send + 'static,
     {
-        let fut = job(self.service.clone());
+        self.deliver(job(self.service.clone()));
+    }
+
+    /// Run `work` in the background, then send the UI its event and wake the UI so it
+    /// picks the event up.
+    fn deliver(&self, work: impl Future<Output = Event> + Send + 'static) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let _ = tx.send(fut.await);
-            ctx.request_repaint(); // wake the UI so it picks up the event
+            // Fails only if the UI has stopped listening, i.e. the app is closing.
+            let _ = tx.send(work.await);
+            ctx.request_repaint();
         });
     }
 

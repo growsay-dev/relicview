@@ -2,7 +2,7 @@
 
 use eframe::egui;
 
-use super::theme;
+use super::shared_lib::theme;
 
 /// A page's sub-tabs: an enum with every tab in order, each with a label.
 pub trait Tab: Copy + PartialEq + 'static {

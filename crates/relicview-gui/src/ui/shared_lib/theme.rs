@@ -606,6 +606,11 @@ pub fn card<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     inner
 }
 
+/// An error message, in the error color.
+pub fn error_label(ui: &mut egui::Ui, text: impl Into<RichText>) -> egui::Response {
+    ui.colored_label(ui.visuals().error_fg_color, text)
+}
+
 /// A card's title, in the heading color.
 pub fn card_title(ui: &egui::Ui, title: &str) -> RichText {
     RichText::new(title)
@@ -613,14 +618,17 @@ pub fn card_title(ui: &egui::Ui, title: &str) -> RichText {
         .color(color(ui, ColorRole::Heading))
 }
 
+/// A page's title text: large, bold and in the heading color. See [`page_title`].
+pub fn page_title_text(ui: &egui::Ui, title: impl Into<String>) -> RichText {
+    RichText::new(title)
+        .size(PAGE_TITLE_SIZE)
+        .strong()
+        .color(color(ui, ColorRole::Heading))
+}
+
 /// A page's title, with an optional note under it.
 pub fn page_title(ui: &mut egui::Ui, title: &str, note: Option<&str>) {
-    ui.label(
-        RichText::new(title)
-            .size(PAGE_TITLE_SIZE)
-            .strong()
-            .color(color(ui, ColorRole::Heading)),
-    );
+    ui.label(page_title_text(ui, title));
     if let Some(note) = note {
         ui.weak(note);
     }

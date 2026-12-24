@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::json::{array, number, text, timestamp};
+use super::shared_lib::json::{array, number, text, timestamp};
 
 /// Baro Ki'Teer, the Void Trader: arrives every two weeks for two days.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

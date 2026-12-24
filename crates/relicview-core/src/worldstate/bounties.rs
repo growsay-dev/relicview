@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::json::{array, dedup_in_order, text, texts, timestamp};
+use super::shared_lib::json::{array, dedup_in_order, text, texts, timestamp};
 
 /// One syndicate's current bounties, e.g. the Ostrons' in Cetus.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

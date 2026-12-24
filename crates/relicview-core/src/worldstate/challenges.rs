@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::json::{array, flag, number, text, texts, tidy_name, timestamp};
+use super::shared_lib::json::{array, flag, number, text, texts, tidy_name, timestamp};
 
 /// The current Nightwave season and its open challenges.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

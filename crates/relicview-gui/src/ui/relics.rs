@@ -9,14 +9,17 @@ use relicview_core::{
     Resurgence,
 };
 
-use super::chance_picker;
-use super::format;
-use super::images;
-use super::list_order::{self, SourceGroup};
 use super::nav::Nav;
-use super::sections;
+use super::shared_lib::chance_picker;
+use super::shared_lib::farming;
+use super::shared_lib::format;
+use super::shared_lib::icon_list;
+use super::shared_lib::images;
+use super::shared_lib::list_order::{self, SourceGroup};
+use super::shared_lib::sections;
+use super::shared_lib::table;
+use super::shared_lib::theme::{self, ColorRole};
 use super::tasks::Tasks;
-use super::theme::{self, ColorRole};
 
 /// Shown for Prime Legends relics (see `relicview_core::plan::PRIME_LEGENDS_PLANET`).
 const PRIME_LEGENDS_NOTE: &str = "Prime Legends relic: it drops on Perita.";
@@ -26,9 +29,8 @@ const LIST_ICON_SIZE: f32 = 26.0;
 const HEADING_ICON_SIZE: f32 = 52.0;
 const CONTENTS_ICON_SIZE: f32 = 30.0;
 
-/// Text sizes next to the icons, a little bigger than normal text so the two line up.
+/// Text size next to the icons, a little bigger than normal text so the two line up.
 const ICON_ROW_TEXT_SIZE: f32 = 15.0;
-const HEADING_TEXT_SIZE: f32 = 24.0;
 
 /// One row of the relic list.
 struct ListEntry<'a> {
@@ -188,51 +190,47 @@ impl RelicsPage {
             .as_ref()
             .map(|r| format::local_time(r.expiry));
         let mut clicked = None;
-        let row_height = LIST_ICON_SIZE.max(ui.spacing().interact_size.y);
-        // show_rows only lays out the visible rows: the list has ~800 relics.
-        // auto_shrink(false): fill the panel so the scrollbar sits at its edge, not over the names.
-        egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+        let empty_note = self
+            .list
+            .is_empty()
+            .then_some("No relics yet. Drop data is downloading…");
+        icon_list::show(
             ui,
-            row_height,
+            LIST_ICON_SIZE,
             visible.len(),
-            |ui, range| {
-                // Rows must stay one line high for show_rows; long names are cut with "…".
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                if self.list.is_empty() {
-                    ui.weak("No relics yet. Drop data is downloading…");
-                }
-                for entry in &visible[range] {
-                    let selected = self.selected.as_deref() == Some(entry.name);
-                    let text = entry
-                        .group
-                        .list_name(ui, entry.name, selected)
-                        .size(ICON_ROW_TEXT_SIZE);
-                    let resp = ui
-                        .horizontal(|ui| {
-                            let icon = images::relic_icon_name(entry.name, refinement);
-                            let icon = icon.as_deref();
-                            if entry.group == SourceGroup::Vaulted {
-                                images::show_faded(ui, &tasks.images, icon, LIST_ICON_SIZE);
-                            } else {
-                                images::show(ui, &tasks.images, icon, LIST_ICON_SIZE);
-                            }
-                            ui.selectable_label(selected, text)
-                        })
-                        .inner;
-                    let resp = match entry.group {
-                        SourceGroup::PrimeResurgence => {
-                            let until = until.as_deref().unwrap_or_default();
-                            resp.on_hover_text(format!(
-                                "Prime Resurgence: sold by Varzia until {until}"
-                            ))
+            empty_note,
+            |ui, index| {
+                let entry = &visible[index];
+                let selected = self.selected.as_deref() == Some(entry.name);
+                let text = entry
+                    .group
+                    .list_name(ui, entry.name, selected)
+                    .size(ICON_ROW_TEXT_SIZE);
+                let resp = ui
+                    .horizontal(|ui| {
+                        let icon = images::relic_icon_name(entry.name, refinement);
+                        let icon = icon.as_deref();
+                        if entry.group == SourceGroup::Vaulted {
+                            images::show_faded(ui, &tasks.images, icon, LIST_ICON_SIZE);
+                        } else {
+                            images::show(ui, &tasks.images, icon, LIST_ICON_SIZE);
                         }
-                        SourceGroup::PrimeLegends => resp.on_hover_text(PRIME_LEGENDS_NOTE),
-                        SourceGroup::Vaulted => resp.on_hover_text("Vaulted"),
-                        SourceGroup::Standard => resp,
-                    };
-                    if resp.clicked() && !selected {
-                        clicked = Some(entry.name.to_owned());
+                        ui.selectable_label(selected, text)
+                    })
+                    .inner;
+                let resp = match entry.group {
+                    SourceGroup::PrimeResurgence => {
+                        let until = until.as_deref().unwrap_or_default();
+                        resp.on_hover_text(format!(
+                            "Prime Resurgence: sold by Varzia until {until}"
+                        ))
                     }
+                    SourceGroup::PrimeLegends => resp.on_hover_text(PRIME_LEGENDS_NOTE),
+                    SourceGroup::Vaulted => resp.on_hover_text("Vaulted"),
+                    SourceGroup::Standard => resp,
+                };
+                if resp.clicked() && !selected {
+                    clicked = Some(entry.name.to_owned());
                 }
             },
         );
@@ -262,7 +260,10 @@ impl RelicsPage {
         ui.horizontal(|ui| {
             let icon = images::relic_icon_name(name, chances.refinement);
             images::show(ui, &tasks.images, icon.as_deref(), HEADING_ICON_SIZE);
-            let title = group.styled_name(ui, name).size(HEADING_TEXT_SIZE).strong();
+            let title = group
+                .styled_name(ui, name)
+                .size(theme::PAGE_TITLE_SIZE)
+                .strong();
             let title = match (group, theme::tier(ui, name)) {
                 (SourceGroup::Standard, Some(tier_color)) => title.color(tier_color),
                 _ => title,
@@ -296,7 +297,7 @@ impl RelicsPage {
             ui.label(RichText::new(PRIME_LEGENDS_NOTE).color(theme::prime_legends(ui)));
         }
         if let Some(e) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, e);
+            theme::error_label(ui, e);
         }
         let d = self.detail.as_ref().filter(|d| &d.relic == name)?;
         let mut nav = None;
@@ -305,36 +306,25 @@ impl RelicsPage {
             .auto_shrink(false)
             .show(ui, |ui| {
                 if !d.vaulted {
-                    egui::Grid::new("relic_best")
-                        .num_columns(2)
-                        .spacing([12.0, 4.0])
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("Ideal")
-                                    .strong()
-                                    .color(theme::color(ui, ColorRole::Good)),
-                            );
-                            match &d.ideal {
-                                Some(m) => mission_with_chance(ui, m),
-                                None => ui.weak("—"),
-                            };
-                            ui.end_row();
-                            ui.label(
-                                RichText::new("Preferred")
-                                    .strong()
-                                    .color(theme::color(ui, ColorRole::Link)),
-                            );
-                            match &d.preferred {
-                                Some(m) => mission_with_chance(ui, m),
-                                None if d.preferred_types.is_empty() => {
-                                    ui.weak("Set preferred mission types in Settings.")
-                                }
-                                None => {
-                                    ui.weak("None of your preferred mission types drop this relic.")
-                                }
-                            };
-                            ui.end_row();
-                        });
+                    table::label_grid(ui, "relic_best", |ui| {
+                        farming::ideal_label(ui);
+                        match &d.ideal {
+                            Some(m) => mission_with_chance(ui, m),
+                            None => ui.weak("—"),
+                        };
+                        ui.end_row();
+                        farming::preferred_label(ui);
+                        match &d.preferred {
+                            Some(m) => mission_with_chance(ui, m),
+                            None if d.preferred_types.is_empty() => {
+                                ui.weak(farming::NO_PREFERRED_TYPES)
+                            }
+                            None => {
+                                ui.weak("None of your preferred mission types drop this relic.")
+                            }
+                        };
+                        ui.end_row();
+                    });
                     ui.add_space(10.0);
                 }
 
@@ -398,62 +388,50 @@ impl RelicsPage {
                         let title =
                             theme::card_title(ui, &format!("Where to farm ({})", d.sources.len()));
                         sections::expandable(ui, title, "relic_sources").show(ui, |ui| {
-                            egui::Grid::new("relic_sources_grid")
-                                .striped(true)
-                                .num_columns(5)
-                                .spacing([16.0, 4.0])
-                                .show(ui, |ui| {
-                                    for h in ["Mission", "Planet", "Type", "Rotation", "Chance"] {
-                                        ui.strong(h);
-                                    }
-                                    ui.end_row();
-                                    for m in &d.sources {
-                                        let preferred = d.preferred_types.contains(&m.game_mode);
-                                        let link_color = theme::color(ui, ColorRole::Link);
-                                        let t = |s: &str| {
-                                            if preferred {
-                                                RichText::new(s).strong().color(link_color)
-                                            } else {
-                                                RichText::new(s)
-                                            }
-                                        };
-                                        ui.label(t(&m.node));
-                                        ui.label(t(&m.planet));
-                                        let hint = format::rotation_hint(
-                                            &m.game_mode,
-                                            m.rotation.as_deref(),
-                                        );
-                                        let mode_tip = match (
-                                            relicview_core::rotations::rules_for(&m.game_mode),
-                                            preferred,
-                                        ) {
-                                            (Some(r), true) => format!(
-                                                "{}\nOne of your preferred mission types",
-                                                r.summary
-                                            ),
-                                            (Some(r), false) => r.summary.to_owned(),
-                                            (None, true) => {
-                                                "One of your preferred mission types".to_owned()
-                                            }
-                                            (None, false) => String::new(),
-                                        };
-                                        let mode = ui.label(t(&m.game_mode));
-                                        if !mode_tip.is_empty() {
-                                            mode.on_hover_text(mode_tip);
+                            let headers = ["Mission", "Planet", "Type", "Rotation", "Chance"];
+                            table::show(ui, "relic_sources_grid", &headers, |ui| {
+                                for m in &d.sources {
+                                    let preferred = d.preferred_types.contains(&m.game_mode);
+                                    let link_color = theme::color(ui, ColorRole::Link);
+                                    let t = |s: &str| {
+                                        if preferred {
+                                            RichText::new(s).strong().color(link_color)
+                                        } else {
+                                            RichText::new(s)
                                         }
-                                        ui.label(t(m
-                                            .rotation
-                                            .as_deref()
-                                            .unwrap_or("End of mission")))
-                                            .on_hover_text(hint);
-                                        ui.label(
-                                            RichText::new(format::percent(m.relic_chance))
-                                                .strong()
-                                                .color(theme::color(ui, ColorRole::Chance)),
-                                        );
-                                        ui.end_row();
+                                    };
+                                    ui.label(t(&m.node));
+                                    ui.label(t(&m.planet));
+                                    let hint =
+                                        format::rotation_hint(&m.game_mode, m.rotation.as_deref());
+                                    let mode_tip = match (
+                                        relicview_core::rotations::rules_for(&m.game_mode),
+                                        preferred,
+                                    ) {
+                                        (Some(r), true) => format!(
+                                            "{}\nOne of your preferred mission types",
+                                            r.summary
+                                        ),
+                                        (Some(r), false) => r.summary.to_owned(),
+                                        (None, true) => {
+                                            "One of your preferred mission types".to_owned()
+                                        }
+                                        (None, false) => String::new(),
+                                    };
+                                    let mode = ui.label(t(&m.game_mode));
+                                    if !mode_tip.is_empty() {
+                                        mode.on_hover_text(mode_tip);
                                     }
-                                });
+                                    ui.label(t(m.rotation.as_deref().unwrap_or("End of mission")))
+                                        .on_hover_text(hint);
+                                    ui.label(
+                                        RichText::new(format::percent(m.relic_chance))
+                                            .strong()
+                                            .color(theme::color(ui, ColorRole::Chance)),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
                         });
                     });
                 }

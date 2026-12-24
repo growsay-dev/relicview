@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use eframe::egui::{self, RichText};
 use relicview_core::rotations::{self, ModeRules, Rotations};
 
-use crate::ui::theme::{self, ColorRole};
+use crate::ui::shared_lib::theme::{self, ColorRole};
 
 #[derive(Default)]
 pub struct RotationsPage {
@@ -17,12 +17,7 @@ impl RotationsPage {
     /// `preferred` = the user's preferred mission types, marked on their sections.
     pub fn show(&mut self, ui: &mut egui::Ui, preferred: &BTreeSet<String>) {
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.label(
-                RichText::new("Mission rotations")
-                    .size(theme::PAGE_TITLE_SIZE)
-                    .strong()
-                    .color(theme::color(ui, ColorRole::Heading)),
-            );
+            ui.label(theme::page_title_text(ui, "Mission rotations"));
             ui.horizontal_wrapped(|ui| {
                 ui.weak(
                     "What you need to do in each mission type to get a reward from rotation \

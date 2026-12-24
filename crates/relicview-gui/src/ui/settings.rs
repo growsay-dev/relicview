@@ -8,8 +8,8 @@ use std::collections::HashMap;
 
 use super::DataState;
 use super::links::{self, SUPPORT_LINKS};
-use super::sections::{self, Start};
-use super::theme::{self, ColorGroup, ColorRole};
+use super::shared_lib::sections::{self, Start};
+use super::shared_lib::theme::{self, ColorGroup, ColorRole};
 use super::update::Updates;
 
 /// What the user did on this page this frame.
@@ -154,7 +154,7 @@ impl SettingsPage {
                 changed = true;
             }
             if edit.has_focus() && valid.is_none() {
-                ui.colored_label(ui.visuals().error_fg_color, "Use a hex color like #F2C254");
+                theme::error_label(ui, "Use a hex color like #F2C254");
             }
         });
         changed

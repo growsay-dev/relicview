@@ -4,6 +4,8 @@
 use jiff::Timestamp;
 use serde_json::Value;
 
+use crate::shared_lib::numbers::with_thousands_separators;
+
 /// A non-empty, trimmed text field.
 pub fn text(value: &Value, field: &str) -> Option<String> {
     let s = value.get(field)?.as_str()?.trim();
@@ -68,22 +70,9 @@ pub fn reward_text(reward: &Value) -> Option<String> {
     if let Some(credits) = reward.get("credits").and_then(Value::as_u64)
         && credits > 0
     {
-        parts.push(format!("{} credits", thousands(credits)));
+        parts.push(format!("{} credits", with_thousands_separators(credits)));
     }
     (!parts.is_empty()).then(|| parts.join(" + "))
-}
-
-/// 10000 -> "10,000".
-pub fn thousands(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// Undo the API's spaced-out internal names: "D T_ I N T E R C E P T I O N" or
@@ -159,6 +148,5 @@ mod tests {
         assert_eq!(tidy_name("N C_ Void Aberration", ""), "Void Aberration");
         assert_eq!(tidy_name("Horse Combat Only", ""), "Horse Combat Only");
         assert_eq!(tidy_name("C T_ L A B", "CT_"), "Lab");
-        assert_eq!(thousands(1234567), "1,234,567");
     }
 }

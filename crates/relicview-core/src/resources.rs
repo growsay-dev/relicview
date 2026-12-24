@@ -390,6 +390,7 @@ pub fn planets_with(resource: &str) -> &'static [&'static str] {
 }
 
 /// One mission reward row that may be a resource, e.g. "2X Neurodes" at 5.5%.
+#[derive(sqlx::FromRow)]
 pub struct RewardRow {
     pub item: String,
     pub planet: String,
@@ -401,6 +402,7 @@ pub struct RewardRow {
 }
 
 /// One enemy's chance per kill of dropping an item.
+#[derive(sqlx::FromRow)]
 pub struct EnemyRow {
     pub enemy: String,
     pub item: String,

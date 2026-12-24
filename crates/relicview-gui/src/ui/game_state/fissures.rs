@@ -7,10 +7,11 @@ use jiff::Timestamp;
 use relicview_core::Refinement;
 use relicview_core::worldstate::{Fissure, FissureKind, FissureTier, WorldState};
 
-use super::{PLACE_WIDTH, collapsible_card, none_now};
-use crate::ui::format;
-use crate::ui::images::{self, ImageCache};
-use crate::ui::theme::{self, ColorRole};
+use super::shared_lib::cards::{PLACE_WIDTH, collapsible_card, none_now};
+use crate::ui::shared_lib::format;
+use crate::ui::shared_lib::images::{self, ImageCache};
+use crate::ui::shared_lib::table;
+use crate::ui::shared_lib::theme::{self, ColorRole};
 
 /// How big the relic picture beside each tier is.
 const RELIC_SIZE: f32 = 96.0;
@@ -74,35 +75,31 @@ impl FissuresTab {
 
     /// The two rows of checkboxes, lined up in a grid.
     fn filters(&mut self, ui: &mut egui::Ui) {
-        egui::Grid::new("fissure_filters")
-            .num_columns(2)
-            .spacing([12.0, 4.0])
-            .show(ui, |ui| {
-                ui.label("Kinds:");
-                ui.horizontal_wrapped(|ui| {
-                    for (kind, shown) in FissureKind::ALL.iter().zip(&mut self.kinds_shown) {
-                        ui.checkbox(shown, kind.label());
-                    }
-                });
-                ui.end_row();
-                ui.label("Relics:");
-                ui.horizontal_wrapped(|ui| {
-                    for (tier, shown) in FissureTier::ALL.iter().zip(&mut self.tiers_shown) {
-                        let label = RichText::new(tier.label()).color(
-                            theme::tier(ui, tier.label()).unwrap_or(ui.visuals().text_color()),
-                        );
-                        ui.checkbox(shown, label);
-                    }
-                    ui.add_space(8.0);
-                    if ui.small_button("All").clicked() {
-                        self.tiers_shown = [true; FissureTier::ALL.len()];
-                    }
-                    if ui.small_button("None").clicked() {
-                        self.tiers_shown = [false; FissureTier::ALL.len()];
-                    }
-                });
-                ui.end_row();
+        table::label_grid(ui, "fissure_filters", |ui| {
+            ui.label("Kinds:");
+            ui.horizontal_wrapped(|ui| {
+                for (kind, shown) in FissureKind::ALL.iter().zip(&mut self.kinds_shown) {
+                    ui.checkbox(shown, kind.label());
+                }
             });
+            ui.end_row();
+            ui.label("Relics:");
+            ui.horizontal_wrapped(|ui| {
+                for (tier, shown) in FissureTier::ALL.iter().zip(&mut self.tiers_shown) {
+                    let label = RichText::new(tier.label())
+                        .color(theme::tier(ui, tier.label()).unwrap_or(ui.visuals().text_color()));
+                    ui.checkbox(shown, label);
+                }
+                ui.add_space(8.0);
+                if ui.small_button("All").clicked() {
+                    self.tiers_shown = [true; FissureTier::ALL.len()];
+                }
+                if ui.small_button("None").clicked() {
+                    self.tiers_shown = [false; FissureTier::ALL.len()];
+                }
+            });
+            ui.end_row();
+        });
     }
 }
 

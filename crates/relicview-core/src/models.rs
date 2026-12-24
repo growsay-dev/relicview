@@ -288,7 +288,7 @@ impl LastOpened {
 
 /// A custom color for each thing the app colors, as "#RRGGBB". `None` uses the built-in
 /// color for the current theme (light or dark). What each one colors, and the built-in
-/// colors, are in the app's theme module (`relicview-gui`'s `ui/theme.rs`).
+/// colors, are in the app's theme module (`relicview-gui`'s `ui/shared_lib/theme.rs`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ColorChoices {
@@ -956,7 +956,8 @@ pub struct MarketPrice {
 impl MarketPrice {
     /// e.g. "75 platinum, or its blueprint for 35,000 credits".
     pub fn describe(&self) -> String {
-        let thousands = |n: u32| crate::numbers::with_thousands_separators(u64::from(n));
+        let thousands =
+            |n: u32| crate::shared_lib::numbers::with_thousands_separators(u64::from(n));
         match (self.platinum, self.blueprint_credits) {
             (Some(platinum), Some(credits)) => format!(
                 "{platinum} platinum, or its blueprint for {} credits",

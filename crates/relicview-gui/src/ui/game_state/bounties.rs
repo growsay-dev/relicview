@@ -10,10 +10,11 @@ use jiff::Timestamp;
 use relicview_core::reward_boards::{BoardKind, RewardBoard, RewardTier};
 use relicview_core::worldstate::{Bounty, WorldState};
 
-use super::{none_now, section, section_with, when_text};
-use crate::ui::format;
-use crate::ui::sections;
-use crate::ui::theme::{self, ColorRole};
+use super::shared_lib::cards::{none_now, section, section_with};
+use super::shared_lib::times::when_text;
+use crate::ui::shared_lib::format;
+use crate::ui::shared_lib::sections;
+use crate::ui::shared_lib::theme::{self, ColorRole};
 
 /// The search, kept while the app runs.
 #[derive(Default)]

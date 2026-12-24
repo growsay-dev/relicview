@@ -1,10 +1,26 @@
 //! How a suggested place to farm a resource is shown: on Prime parts and on the
 //! Wiki's resource pages.
 
-use eframe::egui;
+use eframe::egui::{self, RichText};
 use relicview_core::ResourceSpot;
 
 use super::format;
+use super::theme::{self, ColorRole};
+
+/// Shown in place of a preferred place to farm while no preferred mission types are set.
+pub const NO_PREFERRED_TYPES: &str = "Set preferred mission types in Settings.";
+
+/// The "Ideal" label, beside the best place to farm something whatever the mission type.
+pub fn ideal_label(ui: &mut egui::Ui) -> egui::Response {
+    let color = theme::color(ui, ColorRole::Good);
+    ui.label(RichText::new("Ideal").strong().color(color))
+}
+
+/// The "Preferred" label, beside the best place among the preferred mission types.
+pub fn preferred_label(ui: &mut egui::Ui) -> egui::Response {
+    let color = theme::color(ui, ColorRole::Link);
+    ui.label(RichText::new("Preferred").strong().color(color))
+}
 
 /// Why Survival is suggested first, for tooltips.
 const SURVIVAL_NOTE: &str =

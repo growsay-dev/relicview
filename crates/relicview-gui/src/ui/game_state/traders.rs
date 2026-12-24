@@ -6,13 +6,14 @@ use jiff::Timestamp;
 use relicview_core::Resurgence;
 use relicview_core::worldstate::{SteelPathHonors, VoidTrader, WorldState};
 
-use super::{ends, section, section_with, two_columns, when_text};
-use crate::ui::format;
-use crate::ui::images;
+use super::shared_lib::cards::{section, section_with, two_columns};
+use super::shared_lib::times::{ends, when_text};
 use crate::ui::nav::Nav;
-use crate::ui::sections;
+use crate::ui::shared_lib::format;
+use crate::ui::shared_lib::images;
+use crate::ui::shared_lib::sections;
+use crate::ui::shared_lib::theme::{self, ColorRole};
 use crate::ui::tasks::Tasks;
-use crate::ui::theme::{self, ColorRole};
 
 /// A price or cost, in the "Credits and prices" color.
 fn price(ui: &egui::Ui, text: String) -> RichText {

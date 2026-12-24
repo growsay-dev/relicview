@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::json::{array, flag, number, reward_text, text, timestamp};
+use super::shared_lib::json::{array, flag, number, reward_text, text, timestamp};
 
 /// A Void Fissure: a mission that lets relics be opened.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

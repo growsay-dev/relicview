@@ -5,8 +5,9 @@ use eframe::egui::{self, Color32, RichText, WidgetText};
 use jiff::Timestamp;
 use relicview_core::worldstate::{Archimedea, ChallengeKind, Modifier, WorldState};
 
-use super::{collapsible, collapsible_with, ends, when_text};
-use crate::ui::theme::{self, ColorRole};
+use super::shared_lib::cards::{collapsible, collapsible_with};
+use super::shared_lib::times::{ends, when_text};
+use crate::ui::shared_lib::theme::{self, ColorRole};
 
 /// The badge color for a challenge's kind: daily ones good, weekly ones like links, elite
 /// ones as a warning.
@@ -57,7 +58,10 @@ pub(super) fn show(ui: &mut egui::Ui, state: &WorldState, now: Timestamp) {
                             ui.strong(&challenge.title);
                             ui.weak(&challenge.description);
                         });
-                        standing_label(ui, challenge.standing.map(crate::ui::format::count));
+                        standing_label(
+                            ui,
+                            challenge.standing.map(crate::ui::shared_lib::format::count),
+                        );
                         ui.end_row();
                     }
                 });
