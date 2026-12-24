@@ -11,7 +11,7 @@ use super::tasks::Tasks;
 /// Where the update check is.
 #[derive(Default)]
 pub enum UpdateState {
-    /// Not checked (yet, or "Update automatically" is off).
+    /// Not checked (yet, or "Check for updates at startup" is off).
     #[default]
     Idle,
     Checking,
@@ -23,10 +23,11 @@ pub enum UpdateState {
     Failed(String),
 }
 
-/// Who started a check: the startup check installs without asking, a click asks first.
+/// Who started a check. A click always asks before installing; the startup check asks
+/// unless "Ask before installing" is off.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CheckTrigger {
-    Startup,
+    Startup { ask_first: bool },
     Button,
 }
 
@@ -58,13 +59,13 @@ impl Updates {
         match result {
             Ok(None) => {
                 self.state = match trigger {
-                    CheckTrigger::Startup => UpdateState::Idle,
+                    CheckTrigger::Startup { .. } => UpdateState::Idle,
                     CheckTrigger::Button => UpdateState::UpToDate,
                 }
             }
             Ok(Some(release)) => {
-                let automatic = trigger == CheckTrigger::Startup;
-                if automatic && tasks.updater.install_kind.can_self_update() {
+                let install_now = trigger == CheckTrigger::Startup { ask_first: false };
+                if install_now && tasks.updater.install_kind.can_self_update() {
                     self.install(tasks, release);
                 } else {
                     self.state = UpdateState::Available(release);
@@ -75,7 +76,7 @@ impl Updates {
                 tracing::warn!("{e:#}");
                 // Being offline at startup isn't worth a warning; a click is answered.
                 self.state = match trigger {
-                    CheckTrigger::Startup => UpdateState::Idle,
+                    CheckTrigger::Startup { .. } => UpdateState::Idle,
                     CheckTrigger::Button => UpdateState::Failed(format!("{e:#}")),
                 };
             }
@@ -156,7 +157,8 @@ impl Updates {
                                 install = Some(release.clone());
                             }
                         } else {
-                            ui.weak(tasks.updater.install_kind.description());
+                            let kind = &tasks.updater.install_kind;
+                            ui.weak(kind.manual_update_note().unwrap_or_default());
                         }
                         if ui.button("Open release page").clicked() {
                             ui.ctx().open_url(egui::OpenUrl::new_tab(&release.page_url));
@@ -204,5 +206,59 @@ fn release_notes(ui: &mut egui::Ui, notes: &str) {
     ui.strong("What's new");
     egui::ScrollArea::vertical()
         .max_height(240.0)
-        .show(ui, |ui| ui.label(whats_new));
+        .show(ui, |ui| {
+            for item in plain_text(whats_new) {
+                ui.label(item);
+            }
+        });
+}
+
+/// Markdown release notes as plain paragraphs, one per list item: lines wrapped in the
+/// source are joined (the dialog wraps them to its own width), list items get a bullet,
+/// and `**bold**` and `` `code` `` markers are dropped.
+fn plain_text(markdown: &str) -> Vec<String> {
+    let mut paragraphs: Vec<String> = Vec::new();
+    let mut continues = false; // the next line belongs to the last paragraph
+    for line in markdown.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continues = false;
+            continue;
+        }
+        let item = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
+        let text = line_without_markers(item.unwrap_or(line));
+        match paragraphs.last_mut() {
+            Some(last) if continues && item.is_none() => {
+                last.push(' ');
+                last.push_str(&text);
+            }
+            _ if item.is_some() => paragraphs.push(format!("• {text}")),
+            _ => paragraphs.push(text),
+        }
+        continues = true;
+    }
+    paragraphs
+}
+
+fn line_without_markers(line: &str) -> String {
+    line.replace("**", "").replace('`', "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_text;
+
+    #[test]
+    fn release_notes_become_plain_paragraphs() {
+        let notes = "- **Pictures.** Kullervo Prime now shows\r\n  its picture.\r\n\
+                     - Run `relicview-cli` again.\r\n\r\nNote: install by\r\nhand once.";
+        assert_eq!(
+            plain_text(notes),
+            [
+                "• Pictures. Kullervo Prime now shows its picture.",
+                "• Run relicview-cli again.",
+                "Note: install by hand once.",
+            ]
+        );
+    }
 }

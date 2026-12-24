@@ -254,8 +254,12 @@ impl RelicViewApp {
                         self.saved_plan_inputs = PlanInputs::from_preferences(&p);
                         let first_load = !self.prefs_loaded;
                         // Screenshot runs drive the app by script: no surprise restarts.
-                        if first_load && p.auto_update && self.screenshot.is_none() {
-                            self.updates.check(&self.tasks, CheckTrigger::Startup);
+                        if first_load && p.check_for_updates_at_startup && self.screenshot.is_none()
+                        {
+                            let trigger = CheckTrigger::Startup {
+                                ask_first: p.ask_before_updating,
+                            };
+                            self.updates.check(&self.tasks, trigger);
                         }
                         self.prefs = p;
                         self.prefs_loaded = true;

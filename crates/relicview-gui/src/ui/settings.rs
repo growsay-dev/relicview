@@ -1,7 +1,7 @@
 //! Preferences (saved in the database) and drop-data controls.
 
 use eframe::egui::{self, RichText};
-use relicview_core::update::{CURRENT_VERSION, InstallKind};
+use relicview_core::update::InstallKind;
 use relicview_core::{HISTORY_SIZES, Preferences};
 
 use super::DataState;
@@ -218,28 +218,49 @@ fn updates_section(
     ui.add_space(16.0);
     ui.separator();
     ui.strong("Updates");
-    ui.label(format!(
-        "RelicView {CURRENT_VERSION}. {}",
-        install_kind.description()
-    ));
+    ui.label(install_kind.version_line());
+    if let Some(note) = install_kind.manual_update_note() {
+        ui.weak(note);
+    }
     egui::Grid::new("updates")
         .num_columns(2)
         .spacing([16.0, 8.0])
         .show(ui, |ui| {
-            ui.label("Update automatically");
+            ui.label("Check for updates at startup");
             ui.horizontal(|ui| {
                 ui.label("Off");
-                let toggled = toggle_switch(ui, &mut prefs.auto_update)
+                let toggled = toggle_switch(ui, &mut prefs.check_for_updates_at_startup)
                     .on_hover_text(
-                        "When on, RelicView checks for a new version every time it starts \
-                         and installs it (a clean reinstall that keeps your settings). \
-                         Copies that can't update themselves show a link instead.",
+                        "When on, RelicView looks for a new version every time it starts. \
+                         Updates are a clean reinstall that keeps your settings. Copies \
+                         that can't update themselves show a link instead.",
                     )
                     .changed();
                 if toggled {
                     action = Some(SettingsAction::PreferencesChanged);
                 }
                 ui.label("On");
+            });
+            ui.end_row();
+
+            // Only matters when the startup check runs.
+            let checking = prefs.check_for_updates_at_startup;
+            ui.add_enabled(checking, egui::Label::new("Ask before installing"));
+            ui.add_enabled_ui(checking, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Off");
+                    let toggled = toggle_switch(ui, &mut prefs.ask_before_updating)
+                        .on_hover_text(
+                            "When on, a new version found at startup is only installed \
+                             if you choose \"Update and restart\". When off, it's installed \
+                             right away and RelicView restarts.",
+                        )
+                        .changed();
+                    if toggled {
+                        action = Some(SettingsAction::PreferencesChanged);
+                    }
+                    ui.label("On");
+                });
             });
             ui.end_row();
         });

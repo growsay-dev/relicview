@@ -138,7 +138,7 @@ Download the latest release from the
 - **Windows:** run `RelicView-<version>-setup.exe`. It installs for your user only (no admin
   rights needed), adds a Start menu shortcut, and can add `relicview-cli` to your PATH.
   Prefer no installer? Unzip `RelicView-<version>-windows-x86_64.zip` and run
-  `relicview.exe`.
+  `relicview.exe`. This portable version keeps its settings and data in its own folder.
 - **Linux** (x86_64, glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later):
   extract `RelicView-<version>-linux-x86_64.tar.gz` and run `./install.sh`, which installs
   to `~/.local` without root (`./install.sh --uninstall` removes it). Or just run
@@ -149,8 +149,10 @@ against `SHA256SUMS`.
 
 ### Updates
 
-With **Settings → Updates → Update automatically** on (the default), RelicView checks
-GitHub for a new release every time it starts and installs it, then restarts. The update
+With **Settings → Updates → Check for updates at startup** on (the default), RelicView
+checks GitHub for a new release every time it starts. When there is one, it shows what's
+new and asks: **Update and restart** installs it, **Not now** leaves it for next time. Turn
+off **Ask before installing** to have new versions installed right away instead. The update
 is a clean reinstall: the Windows installer runs the old version's uninstaller first, and
 on Linux `install.sh` removes the old files first. Your settings and downloaded data are
 kept, and on Windows so are your PATH and desktop shortcut choices. Every download is
@@ -206,6 +208,7 @@ Settings are layered; later layers override earlier ones:
 2. An optional user file containing only the keys you want to change:
    - Linux: `~/.config/relicview/config.toml`
    - Windows: `%APPDATA%\relicview\config\config.toml`
+   - Portable Windows zip: `config\config.toml` next to `relicview.exe`
 3. Environment variables: `RELICVIEW_<SECTION>__<KEY>`, e.g. `RELICVIEW_API__TIMEOUT_SECS=30`
 4. Command-line flags: `--config FILE`, `--set section.key=value`, and for the app
    `--width`, `--height`, `--x`, `--y`, `--maximized`, `--warframe NAME`, `--weapon NAME`,
@@ -216,6 +219,13 @@ cached Prime Resurgence rotation are stored in a local SQLite database:
 
 - Linux: `~/.local/share/relicview/relicview.db`
 - Windows: `%APPDATA%\relicview\data\relicview.db`
+- Portable Windows zip: `data\relicview.db` next to `relicview.exe`
+
+The portable zip keeps everything in its own folder, so it can live on a USB stick and
+leaves nothing behind when the folder is deleted. The first time it runs, it copies any
+settings and data already in `%APPDATA%\relicview`, from an installed copy or an older
+zip. If its folder can't be written to (for example inside `Program Files`), it uses
+`%APPDATA%\relicview` instead.
 
 Downloaded pictures are kept next to it, in an `images` folder. Deleting that folder is
 safe: pictures are downloaded again when needed.

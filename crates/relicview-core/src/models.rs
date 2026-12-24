@@ -165,9 +165,14 @@ pub struct Preferences {
     /// How many places Back can return to (see `HISTORY_SIZES`).
     #[serde(default = "default_history_size")]
     pub history_size: usize,
-    /// Check for a new RelicView release at startup and install it without asking.
+    /// Check for a new RelicView release every time the app starts. Saved as
+    /// `auto_update` in 0.3.
+    #[serde(default = "yes", alias = "auto_update")]
+    pub check_for_updates_at_startup: bool,
+    /// When the startup check finds a new release, ask before installing it. Off
+    /// installs it straight away and restarts.
     #[serde(default = "yes")]
-    pub auto_update: bool,
+    pub ask_before_updating: bool,
 }
 
 /// The history sizes Settings offers, and the default.
@@ -309,7 +314,8 @@ impl Default for Preferences {
             prime_list_order: ListOrder::default(),
             relic_list_order: ListOrder::default(),
             chances: ChanceSettings::default(),
-            auto_update: true,
+            check_for_updates_at_startup: true,
+            ask_before_updating: true,
         }
     }
 }
@@ -648,6 +654,15 @@ mod tests {
         let p: Preferences = serde_json::from_str(json).unwrap();
         assert!(p.hide_vaulted_primes);
         assert_eq!(p.prime_list_order, ListOrder::Source);
+    }
+
+    #[test]
+    fn update_preferences_from_0_3_keep_their_choice_and_ask_first() {
+        let p: Preferences = serde_json::from_str(r#"{"auto_update":false}"#).unwrap();
+        assert!(!p.check_for_updates_at_startup);
+        assert!(p.ask_before_updating, "asking is on unless turned off");
+        let p: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(p.check_for_updates_at_startup && p.ask_before_updating);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 # Override any of these, highest priority last:
 #   1. a user file: ~/.config/relicview/config.toml (Linux)
 #                   %APPDATA%\relicview\config\config.toml (Windows)
+#                   config\config.toml next to relicview.exe (portable Windows zip)
 #      It only needs the keys you want to change.
 #   2. environment variables: RELICVIEW_<SECTION>__<KEY>, e.g.
 #      RELICVIEW_API__TIMEOUT_SECS=30  or  RELICVIEW_LOG__FILTER=debug
@@ -46,8 +47,8 @@ maximized = false
 # window_y = 100.0
 
 [update]
-# New versions of RelicView. Checked when the app starts if "Update automatically" is on
-# in Settings, and by Settings -> "Check for updates".
+# New versions of RelicView. Checked when the app starts if "Check for updates at
+# startup" is on in Settings, and by Settings -> "Check for a new version".
 latest_release_url = "https://api.github.com/repos/growsay-dev/relicview/releases/latest"
 download_url_prefix = "https://github.com/growsay-dev/relicview/releases/download/"
 timeout_secs = 120

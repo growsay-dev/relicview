@@ -1,8 +1,9 @@
 //! App updates from the project's GitHub releases.
 //!
 //! On startup the GUI asks GitHub for the latest published release. When it's newer than
-//! this build, the matching release file is downloaded, checked against the release's
-//! `SHA256SUMS`, and installed as a clean reinstall:
+//! this build, the GUI asks whether to install it (unless "Ask before installing" is off).
+//! Installing downloads the matching release file, checks it against the release's
+//! `SHA256SUMS`, and installs it as a clean reinstall:
 //!
 //! - **Windows installer:** the new `setup.exe` runs silently with `/UPDATE`. It waits
 //!   for RelicView to close, runs the old version's uninstaller, installs, keeps the
@@ -72,10 +73,12 @@ impl fmt::Display for Version {
 /// How this copy of RelicView was installed, which decides whether it can update itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallKind {
-    /// Installed by `RelicView-<version>-setup.exe` (its folder holds `uninstall.exe`).
-    WindowsInstaller,
-    /// The portable Windows zip, unzipped anywhere.
-    WindowsPortable,
+    /// Installed by `RelicView-<version>-setup.exe` into `folder` (which also holds
+    /// `uninstall.exe`).
+    WindowsInstaller { folder: PathBuf },
+    /// The portable Windows zip, unzipped into `folder`. It keeps its settings and data
+    /// there too (see [`crate::AppDirs`]).
+    WindowsPortable { folder: PathBuf },
     /// Installed by the Linux tarball's `install.sh` into `~/.local/bin`.
     LinuxInstallScript,
     /// Any other Linux copy, e.g. run straight from the extracted tarball.
@@ -90,17 +93,20 @@ impl InstallKind {
         if cfg!(debug_assertions) {
             return InstallKind::Development;
         }
-        let Ok(exe) = std::env::current_exe().and_then(|p| p.canonicalize()) else {
+        let Ok(exe) = std::env::current_exe() else {
             return InstallKind::Development;
         };
         if cfg!(windows) {
-            let folder = exe.parent().unwrap_or(Path::new(""));
+            // Not canonicalized: on Windows that gives "\\?\C:\..." paths, which look odd
+            // in Settings.
+            let folder = exe.parent().unwrap_or(Path::new("")).to_path_buf();
             if folder.join("uninstall.exe").is_file() {
-                InstallKind::WindowsInstaller
+                InstallKind::WindowsInstaller { folder }
             } else {
-                InstallKind::WindowsPortable
+                InstallKind::WindowsPortable { folder }
             }
         } else if cfg!(target_os = "linux") {
+            let exe = exe.canonicalize().unwrap_or(exe);
             match linux_install_path() {
                 Some(installed) if installed.canonicalize().ok() == Some(exe) => {
                     InstallKind::LinuxInstallScript
@@ -116,30 +122,48 @@ impl InstallKind {
     pub fn can_self_update(&self) -> bool {
         matches!(
             self,
-            InstallKind::WindowsInstaller | InstallKind::LinuxInstallScript
+            InstallKind::WindowsInstaller { .. } | InstallKind::LinuxInstallScript
         )
     }
 
-    /// One line for the Settings page.
-    pub fn description(&self) -> &'static str {
+    /// The version and how this copy was installed, for the Settings page, e.g.
+    /// "RelicView 0.3.1 (Portable)."
+    pub fn version_line(&self) -> String {
+        let version = CURRENT_VERSION;
         match self {
-            InstallKind::WindowsInstaller => "Installed with the Windows installer.",
-            InstallKind::WindowsPortable => {
-                "Portable copy: updates are downloaded from the release page by hand."
-            }
-            InstallKind::LinuxInstallScript => "Installed with install.sh in ~/.local.",
-            InstallKind::LinuxOther => {
-                "Not installed with install.sh: updates are downloaded from the release \
-                 page by hand."
-            }
-            InstallKind::Development => "Development build: updates aren't installed.",
+            InstallKind::WindowsInstaller { folder } => format!(
+                "RelicView {version}. Installed with RelicView Windows Installer to {}.",
+                folder.display()
+            ),
+            InstallKind::WindowsPortable { .. } => format!("RelicView {version} (Portable)."),
+            InstallKind::LinuxInstallScript => format!(
+                "RelicView {version}. Installed with RelicView Linux Install Script to ~/.local."
+            ),
+            InstallKind::LinuxOther => format!("RelicView {version}."),
+            InstallKind::Development => format!("RelicView {version} (development build)."),
+        }
+    }
+
+    /// For copies that can't update themselves: why, and what to do instead.
+    pub fn manual_update_note(&self) -> Option<&'static str> {
+        match self {
+            InstallKind::WindowsPortable { .. } => Some(
+                "Portable copies don't update themselves: download new versions from the \
+                 release page.",
+            ),
+            InstallKind::LinuxOther => Some(
+                "Only copies installed with RelicView Linux Install Script update themselves: \
+                 download new versions from the release page.",
+            ),
+            InstallKind::Development => Some("Development builds don't update themselves."),
+            InstallKind::WindowsInstaller { .. } | InstallKind::LinuxInstallScript => None,
         }
     }
 
     /// The release file this kind of install updates from.
     fn release_file_name(&self, version: Version) -> Option<String> {
         match self {
-            InstallKind::WindowsInstaller => Some(format!("RelicView-{version}-setup.exe")),
+            InstallKind::WindowsInstaller { .. } => Some(format!("RelicView-{version}-setup.exe")),
             InstallKind::LinuxInstallScript => {
                 Some(format!("RelicView-{version}-linux-x86_64.tar.gz"))
             }
@@ -274,7 +298,7 @@ impl Updater {
             .context("this copy of RelicView can't update itself")?;
         let file = self.download_checked(release, &file_name).await?;
         match self.install_kind {
-            InstallKind::WindowsInstaller => Ok(Restart {
+            InstallKind::WindowsInstaller { .. } => Ok(Restart {
                 command: file,
                 // /S: silent. /UPDATE: wait for RelicView to close, then start it again.
                 args: vec!["/S".into(), "/UPDATE".into()],
@@ -453,10 +477,13 @@ mod tests {
     #[test]
     fn only_installed_copies_update_themselves() {
         let v = Version::parse("0.3.0").unwrap();
+        let folder = PathBuf::from("C:/RelicView");
         assert_eq!(
-            InstallKind::WindowsInstaller
-                .release_file_name(v)
-                .as_deref(),
+            InstallKind::WindowsInstaller {
+                folder: folder.clone()
+            }
+            .release_file_name(v)
+            .as_deref(),
             Some("RelicView-0.3.0-setup.exe")
         );
         assert_eq!(
@@ -465,7 +492,35 @@ mod tests {
                 .as_deref(),
             Some("RelicView-0.3.0-linux-x86_64.tar.gz")
         );
-        assert_eq!(InstallKind::WindowsPortable.release_file_name(v), None);
+        let portable = InstallKind::WindowsPortable { folder };
+        assert_eq!(portable.release_file_name(v), None);
+        assert!(portable.manual_update_note().is_some());
         assert!(!InstallKind::Development.can_self_update());
+    }
+
+    #[test]
+    fn settings_say_how_each_copy_was_installed() {
+        let folder = PathBuf::from("C:/Users/me/AppData/Local/Programs/RelicView");
+        assert_eq!(
+            InstallKind::WindowsInstaller { folder }.version_line(),
+            format!(
+                "RelicView {CURRENT_VERSION}. Installed with RelicView Windows Installer to \
+                 C:/Users/me/AppData/Local/Programs/RelicView."
+            )
+        );
+        assert_eq!(
+            InstallKind::WindowsPortable {
+                folder: PathBuf::from("D:/Games/RelicView")
+            }
+            .version_line(),
+            format!("RelicView {CURRENT_VERSION} (Portable).")
+        );
+        assert_eq!(
+            InstallKind::LinuxInstallScript.version_line(),
+            format!(
+                "RelicView {CURRENT_VERSION}. Installed with RelicView Linux Install Script \
+                 to ~/.local."
+            )
+        );
     }
 }

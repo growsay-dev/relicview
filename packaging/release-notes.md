@@ -12,7 +12,7 @@ drops this comment; fill in "What's new" when reviewing the draft release.
 | File | For |
 |---|---|
 | `RelicView-VERSION-setup.exe` | Windows installer: the app, the `relicview-cli` command-line tool, and an optional PATH entry. Installs for your user only, no admin rights needed. |
-| `RelicView-VERSION-windows-x86_64.zip` | Portable Windows version: unzip and run `relicview.exe` (or `relicview-cli.exe` in a terminal). |
+| `RelicView-VERSION-windows-x86_64.zip` | Portable Windows version: unzip and run `relicview.exe` (or `relicview-cli.exe` in a terminal). It keeps its settings and data in its own folder, and doesn't update itself. |
 | `RelicView-VERSION-linux-x86_64.tar.gz` | Linux (x86_64, glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later): extract and run `./install.sh`, or run `./relicview` directly. |
 | `SHA256SUMS` | Checksums for the files above. |
 
@@ -31,7 +31,8 @@ drops this comment; fill in "What's new" when reviewing the draft release.
   [warframestat.us](https://warframestat.us) services, and crafting recipes from
   Digital Extremes' own public game data export, over HTTPS only, with limits on how
   much data it accepts. It also checks this repository's GitHub releases for a new
-  version (turn this off under Settings → Updates). Updates are checked against
+  version and asks before installing it (both can be turned off under Settings →
+  Updates). Updates are checked against
   `SHA256SUMS` before they're installed. Your settings and the downloaded data stay on
   your computer.
 - **No admin rights.** Both installers install for the current user only. The Windows
