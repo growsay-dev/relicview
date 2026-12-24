@@ -7,6 +7,7 @@ mod arsenal;
 mod chance_picker;
 mod farming;
 mod format;
+pub(crate) mod game_state;
 mod history;
 mod icons;
 mod images;
@@ -93,6 +94,7 @@ pub struct RelicViewApp {
     screenshot: Option<screenshot::ScreenshotJob>,
     resurgence: Option<Resurgence>,
     settings: settings::SettingsPage,
+    game_state: game_state::GameStatePage,
     wiki: wiki::WikiPage,
     /// Where Back and Forward go.
     history: History,
@@ -117,6 +119,7 @@ impl RelicViewApp {
         // Show whatever is already in the database right away, then check for new data.
         tasks.run(|s| async move { Event::DataInfo(s.data_info().await) });
         tasks.run(|s| async move { Event::Preferences(s.preferences().await) });
+        tasks.load_section_states();
         tasks.load_mission_types();
         tasks.load_primes();
         tasks.load_relics();
@@ -132,6 +135,7 @@ impl RelicViewApp {
             Some("search") => Page::Search,
             Some("wiki" | "resources") => Page::Wiki,
             Some("relics") => Page::Relics,
+            Some(p) if p.starts_with("gamestate") => Page::GameState,
             Some(_) => Page::Arsenal,
             None if launch.prime.is_some() => Page::Arsenal,
             None if launch.relic.is_some() => Page::Relics,
@@ -153,6 +157,9 @@ impl RelicViewApp {
             Some("melee") => relicview_core::PrimeKind::Melee,
             _ => relicview_core::PrimeKind::Warframe,
         };
+        let game_state = game_state::GameStatePage::with_tab(
+            screenshot_page.and_then(game_state::GameStateTab::from_screenshot_page),
+        );
         Self {
             tasks,
             rx,
@@ -174,6 +181,7 @@ impl RelicViewApp {
             search: Default::default(),
             resurgence: None,
             settings: Default::default(),
+            game_state,
             wiki,
             history: History::default(),
             resurgence_requested: Some(std::time::Instant::now()),
@@ -266,6 +274,11 @@ impl RelicViewApp {
                         self.settings.on_preferences_loaded();
                     }
                 }
+                Event::SectionStates(r) => {
+                    if let Some(states) = self.ok(r) {
+                        sections::load(ctx, states);
+                    }
+                }
                 Event::PreferencesSaved(r) => {
                     if self.ok(r).is_some() && std::mem::take(&mut self.reload_after_save) {
                         self.arsenal.reload(&self.tasks);
@@ -287,6 +300,7 @@ impl RelicViewApp {
                 Event::UpdateChecked { trigger, result } => {
                     self.updates.on_checked(&self.tasks, trigger, result)
                 }
+                Event::WorldState(r) => self.game_state.on_loaded(r),
                 Event::UpdateInstalled(r) => self.updates.on_installed(ctx, r),
             }
         }
@@ -361,6 +375,7 @@ impl RelicViewApp {
                 }
             }
             Page::Relics => Location::Relics(self.relics.selected.clone()),
+            Page::GameState => Location::GameState(self.game_state.current_tab),
             Page::Search => Location::Search,
             Page::Wiki => match self.wiki.current_tab {
                 wiki::WikiTab::Rotations => Location::WikiRotations,
@@ -388,6 +403,10 @@ impl RelicViewApp {
                 if let Some(r) = selected {
                     self.relics.select(&r, &self.tasks);
                 }
+            }
+            Location::GameState(tab) => {
+                self.page = Page::GameState;
+                self.game_state.current_tab = tab;
             }
             Location::Search => self.page = Page::Search,
             Location::WikiRotations => {
@@ -450,6 +469,7 @@ impl RelicViewApp {
             && self.wiki.resources.is_settled()
             && self.relics.resurgence_checked()
             && self.tasks.images.is_idle()
+            && self.game_state.is_settled()
             && self.recipes_checked
     }
 
@@ -596,6 +616,10 @@ impl eframe::App for RelicViewApp {
                 let primes = &self.arsenal.kinds;
                 nav = self.relics.show(ui, &self.tasks, primes, chances);
             }
+            Page::GameState => {
+                let resurgence = self.resurgence.as_ref();
+                nav = self.game_state.show(ui, &self.tasks, resurgence);
+            }
             Page::Search => {
                 let players = &mut chances.squad_size;
                 egui::CentralPanel::default()
@@ -625,6 +649,7 @@ impl eframe::App for RelicViewApp {
                     SettingsAction::CheckForUpdate => {
                         self.updates.check(&self.tasks, CheckTrigger::Button)
                     }
+                    SettingsAction::ResetSections => sections::reset_all(ui.ctx()),
                 }
             }
         }
@@ -632,6 +657,8 @@ impl eframe::App for RelicViewApp {
             self.save_preferences();
         }
         self.sync_page_preferences();
+        self.tasks
+            .save_section_states(sections::take_writes(ui.ctx()));
         if let Some(nav) = nav {
             self.navigate(nav);
         }

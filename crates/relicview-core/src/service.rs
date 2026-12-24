@@ -16,14 +16,16 @@ use crate::models::{
     ResourceDetail, ResourceSummary,
 };
 use crate::plan;
+use crate::preference_rows;
 use crate::railjack::node_without_suffix;
 use crate::recipes::{
     PrimeWeapon, Recipes, items_from_export, node_levels_from_export, weapon_kind,
 };
 use crate::resources::FarmSources;
 use crate::resurgence::Resurgence;
+use crate::worldstate::WorldState;
 
-const PREFERENCES_KEY: &str = "preferences";
+const WORLD_STATE_KEY: &str = "world_state";
 const RESURGENCE_KEY: &str = "resurgence";
 /// Cache key used by earlier versions (raw trader JSON); removed on open.
 const OLD_RESURGENCE_KEY: &str = "resurgence_raw";
@@ -643,6 +645,39 @@ impl RelicService {
         Ok(r.filter(|r| r.is_active(jiff::Timestamp::now())))
     }
 
+    /// The live game state for the Game state page. Fetches it and caches it; if the API
+    /// is unreachable, falls back to the cached copy (cycles and resets are worked out
+    /// from it, so it stays useful).
+    pub async fn world_state(&self) -> Result<WorldState> {
+        let fetched = async {
+            let json = self.api.world_state_json().await?;
+            WorldState::parse(&json, Timestamp::now())
+        }
+        .await;
+        match fetched {
+            Ok(state) => {
+                self.db
+                    .set_meta(WORLD_STATE_KEY, &serde_json::to_string(&state)?)
+                    .await?;
+                Ok(state)
+            }
+            Err(e) => {
+                let cached: Option<WorldState> = self
+                    .db
+                    .meta(WORLD_STATE_KEY)
+                    .await?
+                    .and_then(|json| serde_json::from_str(&json).ok());
+                match cached {
+                    Some(state) => {
+                        tracing::warn!("game state request failed, using cache: {e:#}");
+                        Ok(state)
+                    }
+                    None => Err(e.context("couldn't download the game state")),
+                }
+            }
+        }
+    }
+
     // ---- Item pictures ----
 
     /// Which picture belongs to which Prime, part and resource. Downloaded at most once a week
@@ -750,10 +785,19 @@ impl RelicService {
     // ---- Preferences ----
 
     pub async fn preferences(&self) -> Result<Preferences> {
-        Ok(match self.db.preference(PREFERENCES_KEY).await? {
-            Some(json) => serde_json::from_str(&json)?,
-            None => Preferences::default(),
-        })
+        let rows = self.db.preference_rows().await?;
+        let prefs = preference_rows::from_rows(&rows);
+        // A new install, an option added by an update, or the single row versions before
+        // 0.4 saved: write every option out as its own row.
+        if preference_rows::needs_rewrite(&rows) {
+            self.set_preferences(&prefs).await?;
+            if rows.contains_key(preference_rows::OLD_SINGLE_ROW_KEY) {
+                self.db
+                    .delete_preference_row(preference_rows::OLD_SINGLE_ROW_KEY)
+                    .await?;
+            }
+        }
+        Ok(prefs)
     }
 
     /// The saved preferences, with the chance settings replaced when some are given.
@@ -768,10 +812,27 @@ impl RelicService {
         Ok(prefs)
     }
 
+    /// Save `prefs`: a row for every option.
     pub async fn set_preferences(&self, prefs: &Preferences) -> Result<()> {
         self.db
-            .set_preference(PREFERENCES_KEY, &serde_json::to_string(prefs)?)
+            .write_preference_rows(&preference_rows::to_rows(prefs))
             .await
+    }
+
+    // ---- Section states ----
+
+    /// Expandable sections the user opened or closed: section key -> open.
+    pub async fn section_states(&self) -> Result<BTreeMap<String, bool>> {
+        self.db.section_states().await
+    }
+
+    /// Save a section as open or closed, or with `None` forget it.
+    pub async fn set_section_state(&self, key: &str, open: Option<bool>) -> Result<()> {
+        self.db.set_section_state(key, open).await
+    }
+
+    pub async fn clear_section_states(&self) -> Result<()> {
+        self.db.clear_section_states().await
     }
 }
 

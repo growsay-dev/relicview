@@ -9,15 +9,18 @@ pub enum Page {
     /// Prime warframes and weapons, one sub-tab per kind.
     Arsenal,
     Relics,
+    /// Prime Resurgence, resets, day/night cycles and events.
+    GameState,
     Search,
     Wiki,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [
+    pub const ALL: [Page; 6] = [
         Page::Arsenal,
         Page::Relics,
+        Page::GameState,
         Page::Search,
         Page::Wiki,
         Page::Settings,
@@ -27,6 +30,7 @@ impl Page {
         match self {
             Page::Arsenal => "Arsenal",
             Page::Relics => "Relics",
+            Page::GameState => "Game state",
             Page::Search => "Search",
             Page::Wiki => "Wiki",
             Page::Settings => "Settings",
@@ -37,6 +41,7 @@ impl Page {
         match self {
             Page::Arsenal => Icon::Warframe,
             Page::Relics => Icon::Relic,
+            Page::GameState => Icon::Clock,
             Page::Search => Icon::Search,
             Page::Wiki => Icon::Wiki,
             Page::Settings => Icon::Settings,
@@ -55,11 +60,14 @@ pub enum Nav {
 }
 
 pub const COLLAPSED_WIDTH: f32 = 46.0;
-pub const EXPANDED_WIDTH: f32 = 150.0;
+/// Wide enough for "RelicView" with Back and Forward beside it.
+pub const EXPANDED_WIDTH: f32 = 180.0;
 const ROW_HEIGHT: f32 = 34.0;
 const ICON_SIZE: f32 = 20.0;
 const HISTORY_ROW_HEIGHT: f32 = 26.0;
 const HISTORY_ICON_SIZE: f32 = 14.0;
+/// The gap between the Back and Forward buttons and the sidebar's edge, when expanded.
+const HISTORY_RIGHT_MARGIN: f32 = 4.0;
 
 /// What the user did in the sidebar this frame.
 #[derive(Default)]
@@ -91,14 +99,33 @@ pub fn sidebar(
     } else {
         "Expand sidebar"
     };
-    if row(ui, Icon::Menu, "RelicView", false, expansion, true)
-        .on_hover_text(tip)
-        .clicked()
-    {
+    // Collapsed, Back and Forward sit in a row of their own under the menu button.
+    // Expanded, they move up to the right of "RelicView", and the row they left closes
+    // up. In between they slide, following the animation.
+    let full_width = ui.available_width();
+    let arrows_size = vec2(COLLAPSED_WIDTH, HISTORY_ROW_HEIGHT);
+    let header_width = full_width - (arrows_size.x + HISTORY_RIGHT_MARGIN) * expansion;
+    let header = row(
+        ui,
+        Icon::Menu,
+        "RelicView",
+        false,
+        expansion,
+        true,
+        header_width,
+    );
+    if header.clone().on_hover_text(tip).clicked() {
         action.toggle = true;
     }
-    (action.back, action.forward) = history_row(ui, history);
-    ui.add_space(4.0);
+    let below_header = pos2(header.rect.left(), header.rect.bottom() + 2.0);
+    let beside_name = pos2(
+        header.rect.left() + full_width - HISTORY_RIGHT_MARGIN - arrows_size.x,
+        header.rect.center().y - arrows_size.y / 2.0,
+    );
+    let arrows_at = below_header.lerp(beside_name, expansion);
+    (action.back, action.forward) =
+        history_buttons(ui, Rect::from_min_size(arrows_at, arrows_size), history);
+    ui.add_space((arrows_size.y + 2.0) * (1.0 - expansion) + 4.0);
 
     for page in Page::ALL {
         let mut resp = row(
@@ -108,6 +135,7 @@ pub fn sidebar(
             page == current,
             expansion,
             false,
+            full_width,
         );
         if expansion < 0.5 {
             resp = resp.on_hover_text(page.label());
@@ -119,38 +147,35 @@ pub fn sidebar(
     action
 }
 
-/// Small Back and Forward buttons side by side. They fit the collapsed width, so they
-/// stay put while the sidebar expands. Returns which was clicked: (back, forward).
-fn history_row(ui: &mut egui::Ui, history: HistoryButtons) -> (bool, bool) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let back = history_button(
-            ui,
-            Icon::Back,
-            history.can_go_back,
-            "Back (Alt+←, or the mouse's back button)",
-        );
-        let forward = history_button(
-            ui,
-            Icon::Forward,
-            history.can_go_forward,
-            "Forward (Alt+→, or the mouse's forward button)",
-        );
-        (back, forward)
-    })
-    .inner
+/// Small Back and Forward buttons side by side in `rect`. Returns which was clicked:
+/// (back, forward).
+fn history_buttons(ui: &mut egui::Ui, rect: Rect, history: HistoryButtons) -> (bool, bool) {
+    let (back_rect, forward_rect) = rect.split_left_right_at_fraction(0.5);
+    let back = history_button(
+        ui,
+        back_rect,
+        Icon::Back,
+        history.can_go_back,
+        "Back (Alt+←, or the mouse's back button)",
+    );
+    let forward = history_button(
+        ui,
+        forward_rect,
+        Icon::Forward,
+        history.can_go_forward,
+        "Forward (Alt+→, or the mouse's forward button)",
+    );
+    (back, forward)
 }
 
-/// One of the two history buttons: half the collapsed sidebar wide, grayed out when
-/// there's nowhere to go. Returns whether it was clicked.
-fn history_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> bool {
-    let size = vec2(COLLAPSED_WIDTH / 2.0, HISTORY_ROW_HEIGHT);
+/// One of the two history buttons, grayed out when there's nowhere to go. Returns whether it was clicked.
+fn history_button(ui: &mut egui::Ui, rect: Rect, icon: Icon, enabled: bool, tip: &str) -> bool {
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let resp = ui.interact(rect, ui.scope_id().with(tip), sense);
     let resp = resp.on_hover_text(tip);
     let visuals = ui.style().interact(&resp);
     let painter = ui.painter_at(rect);
@@ -168,7 +193,8 @@ fn history_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> bo
     resp.clicked()
 }
 
-/// One sidebar row: icon always, label when expanded. The whole row is the button.
+/// One sidebar row, `width` wide: icon always, label when expanded. The whole row is the
+/// button.
 fn row(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -176,9 +202,9 @@ fn row(
     selected: bool,
     expansion: f32,
     heading: bool,
+    width: f32,
 ) -> egui::Response {
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
     if !ui.is_rect_visible(rect) {
         return resp;
     }

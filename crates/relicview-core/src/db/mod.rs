@@ -1,6 +1,6 @@
 //! Local SQLite storage. The pool is cheap to clone and safe to share across tasks.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::railjack::{RAILJACK_GAME_MODE, RailjackNodes};
 use crate::resources::{EnemyRow, RewardRow};
@@ -429,20 +429,78 @@ impl Database {
 }
 
 // ---- Preferences ----
+//
+// One row per option; see `crate::preference_rows`.
 
 impl Database {
-    pub async fn preference(&self, key: &str) -> Result<Option<String>> {
-        let row: Option<(String,)> = sqlx::query_as("SELECT value FROM preferences WHERE key = ?")
-            .bind(key)
-            .fetch_optional(&self.pool)
+    /// Every saved preference row: option key -> JSON value.
+    pub async fn preference_rows(&self) -> Result<BTreeMap<String, String>> {
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM preferences")
+            .fetch_all(&self.pool)
             .await?;
-        Ok(row.map(|(v,)| v))
+        Ok(rows.into_iter().collect())
     }
 
-    pub async fn set_preference(&self, key: &str, value: &str) -> Result<()> {
-        sqlx::query("INSERT OR REPLACE INTO preferences (key, value) VALUES (?, ?)")
+    /// Write `rows` (option key -> JSON value) in one transaction. Other rows are kept,
+    /// e.g. options from a newer version.
+    pub async fn write_preference_rows(&self, rows: &BTreeMap<String, String>) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        for (key, value) in rows {
+            sqlx::query("INSERT OR REPLACE INTO preferences (key, value) VALUES (?, ?)")
+                .bind(key)
+                .bind(value)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Delete one preference row, e.g. the old single row once it's been split up.
+    pub async fn delete_preference_row(&self, key: &str) -> Result<()> {
+        sqlx::query("DELETE FROM preferences WHERE key = ?")
             .bind(key)
-            .bind(value)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
+
+// ---- Section states ----
+
+impl Database {
+    /// Every saved section state: section key -> open.
+    pub async fn section_states(&self) -> Result<BTreeMap<String, bool>> {
+        let rows: Vec<(String, bool)> = sqlx::query_as("SELECT key, open FROM section_states")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Save a section as open or closed, or with `None` forget it (it's back to how it
+    /// starts).
+    pub async fn set_section_state(&self, key: &str, open: Option<bool>) -> Result<()> {
+        match open {
+            Some(open) => {
+                sqlx::query("INSERT OR REPLACE INTO section_states (key, open) VALUES (?, ?)")
+                    .bind(key)
+                    .bind(open)
+                    .execute(&self.pool)
+                    .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM section_states WHERE key = ?")
+                    .bind(key)
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Forget every section state.
+    pub async fn clear_section_states(&self) -> Result<()> {
+        sqlx::query("DELETE FROM section_states")
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -546,12 +604,64 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn preferences_round_trip() -> Result<()> {
+    async fn preference_rows_round_trip() -> Result<()> {
         let db = Database::in_memory().await?;
-        assert_eq!(db.preference("x").await?, None);
-        db.set_preference("x", "1").await?;
-        db.set_preference("x", "2").await?;
-        assert_eq!(db.preference("x").await?.as_deref(), Some("2"));
+        assert!(db.preference_rows().await?.is_empty());
+        let rows = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        db.write_preference_rows(&rows(&[("a", "1"), ("b", "2")]))
+            .await?;
+        db.write_preference_rows(&rows(&[("a", "3")])).await?;
+        assert_eq!(db.preference_rows().await?, rows(&[("a", "3"), ("b", "2")]));
+        Ok(())
+    }
+
+    /// What `RelicService::preferences` does with a pre-0.4 save: read the single row,
+    /// write a row for every option, delete the single row.
+    #[tokio::test]
+    async fn the_old_single_preferences_row_is_split_up() -> Result<()> {
+        use crate::preference_rows::{self, OLD_SINGLE_ROW_KEY};
+        let db = Database::in_memory().await?;
+        sqlx::query("INSERT INTO preferences (key, value) VALUES (?, ?)")
+            .bind(OLD_SINGLE_ROW_KEY)
+            .bind(r#"{"light_mode":true,"sidebar_collapsed":false,"chances":{"squad_size":1}}"#)
+            .execute(&db.pool)
+            .await?;
+        let prefs = preference_rows::from_rows(&db.preference_rows().await?);
+        db.write_preference_rows(&preference_rows::to_rows(&prefs))
+            .await?;
+        db.delete_preference_row(OLD_SINGLE_ROW_KEY).await?;
+        let rows = db.preference_rows().await?;
+        assert!(!rows.contains_key(OLD_SINGLE_ROW_KEY));
+        assert!(
+            !preference_rows::needs_rewrite(&rows),
+            "every option has a row"
+        );
+        assert_eq!(rows["light_mode"], "true");
+        assert_eq!(rows["chances.squad_size"], "1");
+        assert_eq!(rows["chances.refinement"], "\"Intact\"");
+        assert_eq!(preference_rows::from_rows(&rows), prefs);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn section_states_round_trip() -> Result<()> {
+        let db = Database::in_memory().await?;
+        db.set_section_state("x", Some(false)).await?;
+        db.set_section_state("y", Some(true)).await?;
+        db.set_section_state("y", Some(false)).await?;
+        db.set_section_state("x", None).await?;
+        let states = db.section_states().await?;
+        assert_eq!(
+            states.into_iter().collect::<Vec<_>>(),
+            [("y".to_owned(), false)]
+        );
+        db.clear_section_states().await?;
+        assert!(db.section_states().await?.is_empty());
         Ok(())
     }
 }

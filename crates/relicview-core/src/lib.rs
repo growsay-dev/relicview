@@ -10,6 +10,7 @@ pub mod logging;
 pub mod models;
 pub mod numbers;
 pub mod plan;
+pub mod preference_rows;
 pub mod railjack;
 pub mod rarity;
 pub mod recipes;
@@ -19,6 +20,7 @@ pub mod rotations;
 pub mod service;
 pub mod squad;
 pub mod update;
+pub mod worldstate;
 
 #[cfg(feature = "clap")]
 pub mod args;

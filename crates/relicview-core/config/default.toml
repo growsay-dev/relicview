@@ -19,6 +19,10 @@ drops_base_url = "https://drops.warframestat.us"
 # Varzia's current Prime Resurgence stock (live game state), under base_url.
 # Checked on startup and again when the current rotation ends.
 resurgence_path = "/pc/vaultTrader"
+# The whole live game state (about 180 kB), under base_url, for the Game state page:
+# resets, day/night cycles and events. Downloaded when the page is opened, then every
+# 10 minutes while it's open.
+world_state_path = "/pc"
 # Every warframe with its picture names, under base_url. Fetched at most once a week.
 warframes_path = "/warframes"
 # Item pictures (Digital Extremes' art, mirrored by warframestat.us). Each is

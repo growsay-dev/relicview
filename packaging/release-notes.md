@@ -27,7 +27,8 @@ drops this comment; fill in "What's new" when reviewing the draft release.
   - Linux: `sha256sum -c SHA256SUMS --ignore-missing`
 - **What RelicView does and doesn't do.** It never reads, writes or scans Warframe's game
   files, memory or network traffic, and needs no Warframe account. It only downloads the
-  public drop tables, Prime Resurgence data and item pictures from the community
+  public drop tables, Prime Resurgence data, the live game state and item pictures from
+  the community
   [warframestat.us](https://warframestat.us) services, and crafting recipes from
   Digital Extremes' own public game data export, over HTTPS only, with limits on how
   much data it accepts. It also checks this repository's GitHub releases for a new

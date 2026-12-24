@@ -27,6 +27,33 @@ pub fn local_time(t: Timestamp) -> String {
         .to_string()
 }
 
+/// Clock time in the user's time zone, e.g. "21:01".
+pub fn local_clock(t: Timestamp) -> String {
+    t.to_zoned_datetime(TimeZone::system())
+        .strftime("%H:%M")
+        .to_string()
+}
+
+/// Time left from `now` until `until`, to the two largest units: "3d 20h", "2h 05m",
+/// "44m 12s", "9s". "now" once it's reached.
+pub fn countdown(now: Timestamp, until: Timestamp) -> String {
+    let secs = until.duration_since(now).as_secs();
+    if secs <= 0 {
+        return "now".to_owned();
+    }
+    let (days, hours, minutes, seconds) =
+        (secs / 86_400, secs / 3600 % 24, secs / 60 % 60, secs % 60);
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {minutes:02}m")
+    } else if minutes > 0 {
+        format!("{minutes}m {seconds:02}s")
+    } else {
+        format!("{seconds}s")
+    }
+}
+
 /// Calendar date in the user's time zone, e.g. "2026-11-26".
 pub fn local_date(t: Timestamp) -> String {
     t.to_zoned_datetime(TimeZone::system())
@@ -97,4 +124,21 @@ pub fn farm_tooltip(f: &FarmOption, part_chance: Option<f64>, refinement: Refine
         percent(f.part_chance),
         mission_hint(&f.mission)
     )
+}
+
+#[cfg(test)]
+mod countdown_tests {
+    use super::countdown;
+    use jiff::{SignedDuration, Timestamp};
+
+    #[test]
+    fn countdowns_show_the_two_largest_units() {
+        let now = Timestamp::UNIX_EPOCH;
+        let after = |secs: i64| now + SignedDuration::from_secs(secs);
+        assert_eq!(countdown(now, after(3 * 86_400 + 20 * 3600 + 59)), "3d 20h");
+        assert_eq!(countdown(now, after(2 * 3600 + 5 * 60 + 30)), "2h 05m");
+        assert_eq!(countdown(now, after(44 * 60 + 2)), "44m 02s");
+        assert_eq!(countdown(now, after(9)), "9s");
+        assert_eq!(countdown(now, after(-5)), "now");
+    }
 }

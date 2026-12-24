@@ -9,6 +9,7 @@ use super::theme::{self, Highlight};
 use super::update::Updates;
 
 /// What the user did on this page this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsAction {
     None,
     PreferencesChanged,
@@ -17,6 +18,8 @@ pub enum SettingsAction {
     },
     /// "Check for a new version" was clicked.
     CheckForUpdate,
+    /// "Reset sections" was clicked: every section back to how it starts.
+    ResetSections,
 }
 
 /// State the Settings page keeps between frames.
@@ -168,8 +171,10 @@ fn color_row(
 }
 
 /// Layout settings. Returns `true` when one changed.
-fn layout_section(ui: &mut egui::Ui, prefs: &mut Preferences) -> bool {
+/// Returns `PreferencesChanged`, `ResetSections` or `None`.
+fn layout_section(ui: &mut egui::Ui, prefs: &mut Preferences) -> SettingsAction {
     let mut changed = false;
+    let mut reset_sections = false;
     ui.strong("Layout");
     egui::Grid::new("layout")
         .num_columns(2)
@@ -185,6 +190,15 @@ fn layout_section(ui: &mut egui::Ui, prefs: &mut Preferences) -> bool {
                     )
                     .changed();
                 ui.label("Open");
+                ui.add_space(12.0);
+                reset_sections = ui
+                    .button("Reset sections")
+                    .on_hover_text(
+                        "Sections remember whether you left them open or closed. This \
+                         forgets that, so every section starts the way this setting says \
+                         again (bounty reward lists and Teshin's lists start closed)",
+                    )
+                    .clicked();
             });
             ui.end_row();
 
@@ -204,7 +218,13 @@ fn layout_section(ui: &mut egui::Ui, prefs: &mut Preferences) -> bool {
             });
             ui.end_row();
         });
-    changed
+    if reset_sections {
+        SettingsAction::ResetSections
+    } else if changed {
+        SettingsAction::PreferencesChanged
+    } else {
+        SettingsAction::None
+    }
 }
 
 /// The app's version and update settings.
@@ -382,8 +402,9 @@ fn show(
 
         ui.add_space(16.0);
         ui.separator();
-        if layout_section(ui, prefs) {
-            action = SettingsAction::PreferencesChanged;
+        let layout = layout_section(ui, prefs);
+        if layout != SettingsAction::None {
+            action = layout;
         }
 
         ui.add_space(16.0);

@@ -13,6 +13,7 @@ pub struct WarframeStatClient {
     http: Client,
     base_url: String,
     resurgence_path: String,
+    world_state_path: String,
     warframes_path: String,
     items_path: String,
     images_base_url: String,
@@ -24,6 +25,7 @@ impl WarframeStatClient {
             http: http::client(cfg.timeout_secs)?,
             base_url: cfg.base_url.trim_end_matches('/').to_owned(),
             resurgence_path: cfg.resurgence_path.clone(),
+            world_state_path: cfg.world_state_path.clone(),
             warframes_path: cfg.warframes_path.clone(),
             items_path: cfg.items_path.clone(),
             images_base_url: cfg.images_base_url.trim_end_matches('/').to_owned(),
@@ -34,6 +36,13 @@ impl WarframeStatClient {
     /// [`crate::resurgence::parse`]; kept raw so it can be cached as-is).
     pub async fn vault_trader(&self) -> Result<String> {
         let url = format!("{}{}", self.base_url, self.resurgence_path);
+        http::get_text(&self.http, &url, http::MAX_SMALL_BYTES).await
+    }
+
+    /// The live game state, as raw JSON (parsed by
+    /// [`crate::worldstate::WorldState::parse`]).
+    pub async fn world_state_json(&self) -> Result<String> {
+        let url = format!("{}{}", self.base_url, self.world_state_path);
         http::get_text(&self.http, &url, http::MAX_SMALL_BYTES).await
     }
 
@@ -111,6 +120,7 @@ mod tests {
             drops_base_url: String::new(),
             download_timeout_secs: 0,
             resurgence_path: String::new(),
+            world_state_path: String::new(),
             warframes_path: String::new(),
             items_path: String::new(),
             images_base_url: String::new(),

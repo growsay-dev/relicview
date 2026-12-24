@@ -14,6 +14,8 @@ pub enum Icon {
     Forward,
     Warframe,
     Relic,
+    /// A clock face, for the Game state page.
+    Clock,
     Search,
     Wiki,
     Settings,
@@ -67,6 +69,12 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             let facets = vec![p(-0.62, -0.42), p(0.0, -0.05), p(0.62, -0.42)];
             painter.add(Shape::line(facets, stroke(0.1)));
             painter.line_segment([p(0.0, -0.05), p(0.0, 0.95)], stroke(0.1));
+        }
+        Icon::Clock => {
+            painter.circle_stroke(c, 0.85 * r, stroke(0.14));
+            // Hour hand toward ten o'clock, minute hand straight up.
+            painter.line_segment([c, p(-0.3, -0.25)], stroke(0.14));
+            painter.line_segment([c, p(0.0, -0.6)], stroke(0.12));
         }
         Icon::Search => {
             painter.circle_stroke(p(-0.15, -0.15), 0.52 * r, stroke(0.16));

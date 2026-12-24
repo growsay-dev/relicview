@@ -15,6 +15,7 @@ use relicview_core::{
 use tokio::runtime::Handle;
 
 use super::images::ImageCache;
+use super::sections;
 use super::update::CheckTrigger;
 
 /// Results of background work, sent back to the UI.
@@ -34,6 +35,8 @@ pub enum Event {
     },
     Preferences(anyhow::Result<Preferences>),
     PreferencesSaved(anyhow::Result<()>),
+    /// The remembered open/closed states of expandable sections.
+    SectionStates(anyhow::Result<std::collections::BTreeMap<String, bool>>),
     MissionTypes(anyhow::Result<Vec<String>>),
     Search(anyhow::Result<SearchResult>),
     Resurgence(anyhow::Result<Option<Resurgence>>),
@@ -49,6 +52,9 @@ pub enum Event {
         trigger: CheckTrigger,
         result: anyhow::Result<Option<Release>>,
     },
+    /// The live game state, for the Game state page.
+    /// Boxed: it is much bigger than the other events.
+    WorldState(anyhow::Result<Box<relicview_core::worldstate::WorldState>>),
     /// An update was downloaded and installed (Windows: its installer is ready to run).
     UpdateInstalled(anyhow::Result<Restart>),
 }
@@ -63,6 +69,8 @@ pub struct Tasks {
     pub images: ImageCache,
     /// App updates from GitHub releases.
     pub updater: Updater,
+    /// Section states to save, in click order (see [`Tasks::save_section_states`]).
+    section_writes: tokio::sync::mpsc::UnboundedSender<sections::Write>,
 }
 
 impl Tasks {
@@ -74,6 +82,7 @@ impl Tasks {
         updater: Updater,
     ) -> Self {
         let images = ImageCache::new(rt.clone(), ctx.clone(), service.clone());
+        let section_writes = spawn_section_writer(&rt, service.clone());
         Self {
             rt,
             tx,
@@ -81,6 +90,7 @@ impl Tasks {
             service,
             images,
             updater,
+            section_writes,
         }
     }
 
@@ -140,6 +150,10 @@ impl Tasks {
         });
     }
 
+    pub fn load_world_state(&self) {
+        self.run(|s| async move { Event::WorldState(s.world_state().await.map(Box::new)) });
+    }
+
     pub fn load_relics(&self) {
         self.run(|s| async move { Event::Relics(s.relics().await) });
     }
@@ -162,6 +176,18 @@ impl Tasks {
         });
     }
 
+    pub fn load_section_states(&self) {
+        self.run(|s| async move { Event::SectionStates(s.section_states().await) });
+    }
+
+    /// Save opened and closed sections in the background.
+    pub fn save_section_states(&self, writes: Vec<sections::Write>) {
+        for write in writes {
+            // Fails only if the writer has stopped, i.e. the app is closing.
+            let _ = self.section_writes.send(write);
+        }
+    }
+
     pub fn save_preferences(&self, prefs: Preferences) {
         self.run(|s| async move { Event::PreferencesSaved(s.set_preferences(&prefs).await) });
     }
@@ -182,4 +208,26 @@ impl Tasks {
     pub fn refresh_recipes(&self) {
         self.run(|s| async move { Event::RecipesRefreshed(s.refresh_recipes().await) });
     }
+}
+
+/// One background task that saves section states one after another, so two quick clicks
+/// on the same section are saved in the order they were made. A failed save is only
+/// logged: the state is still right in memory for this run.
+fn spawn_section_writer(
+    rt: &Handle,
+    service: RelicService,
+) -> tokio::sync::mpsc::UnboundedSender<sections::Write> {
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<sections::Write>();
+    rt.spawn(async move {
+        while let Some(write) = receiver.recv().await {
+            let result = match &write {
+                sections::Write::Set { key, open } => service.set_section_state(key, *open).await,
+                sections::Write::ClearAll => service.clear_section_states().await,
+            };
+            if let Err(e) = result {
+                tracing::warn!("couldn't save a section's state ({write:?}): {e:#}");
+            }
+        }
+    });
+    sender
 }

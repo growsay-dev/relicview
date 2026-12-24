@@ -18,6 +18,8 @@ pub enum Location {
     },
     /// Relics, with the selected relic.
     Relics(Option<String>),
+    /// A Game state sub-tab.
+    GameState(crate::ui::game_state::GameStateTab),
     Search,
     /// Wiki → Mission rotations.
     WikiRotations,

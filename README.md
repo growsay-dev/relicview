@@ -41,6 +41,32 @@ quick lookups and scripting.
   (Update 45: Tau), and their relics, are shown in cyan, with a note on their pages.
   RelicView spots them from the drop data: Prime Legends relics are the ones that drop on
   Perita, and a Prime Legends Prime has every part in one of them.
+- **Game state.** A sidebar page with the live game state, with countdowns that tick
+  every second, in six sub-tabs:
+  - **Overview:** the daily and weekly resets, Sortie, Steel Path Honors, Maroo's Ayatan
+    Treasure Hunt and the Archon Hunt; the clan's bonus planet and Simaris's target; the
+    cycles of Earth, the Plains of Eidolon, Orb
+    Vallis, the Cambion Drift, the Zariman (Corpus/Grineer) and Duviri (its mood); active
+    events, boosters and Acolytes; the Fomorian and Razorback build-up; and the in-game
+    news.
+  - **Fissures:** the open Void Fissures in a collapsible section per relic tier, with
+    the tier's relic beside it, and two filters: normal / Steel Path / Void Storm, and
+    which relic tiers to show.
+  - **Missions:** the Sortie's and Archon Hunt's missions (with the Sortie's conditions),
+    alerts, invasions (each side's reward and progress), Kuva missions and Arbitration.
+  - **Bounties:** the bounty boards in Cetus, Fortuna and the Necralisk (levels,
+    standing, Mastery Rank and possible rewards), and the faction syndicates' missions. A
+    search box finds the bounties that can reward something: they're highlighted and
+    opened, with the matching rewards marked.
+  - **Challenges:** Nightwave, the Circuit's choices, Deep and Temporal Archimedea,
+    Descendia's floors, the 1999 Calendar and Conclave, each in a collapsible section.
+  - **Traders:** Varzia's Prime Resurgence warframes and weapons (with pictures, linking to
+    their Arsenal pages), Baro Ki'Teer, Darvo's daily deal and Teshin's rotation.
+
+  It comes from the warframestat.us world state for PC, downloaded when the page is
+  opened, every 10 minutes while it's open, and soon after something in it runs out.
+  Between downloads, and offline, the cycles and resets are worked out from the last
+  download.
 - **Sorting.** The Arsenal and relic lists have a **Sort** dropdown: **Name**
   (alphabetical, with "Lith A2" before "Lith A10") or **Source** (Prime Legends, then
   Prime Resurgence, then standard, then vaulted, each alphabetical). The Arsenal tabs
@@ -95,8 +121,10 @@ quick lookups and scripting.
   or a keyboard's Back and Forward keys. Settings → Layout sets how many places it
   remembers (50 by default, up to 500).
 - **Layout.** Choose in Settings whether expandable sections (a part's relic list, a
-  relic's "Where to farm") start opened or closed. Open sections show more at a glance;
-  closed ones keep long pages short.
+  relic's "Where to farm", the Game state sections) start opened or closed. Open
+  sections show more at a glance; closed ones keep long pages short. Each section
+  remembers whether you left it open or closed, also after a restart; **Reset sections**
+  in Settings forgets that, so they all start the way the setting says again.
 - **Pictures.** Each Arsenal page shows the warframe's or weapon's picture at the top,
   and parts and relics have their in-game icons (relic icons match the chosen refinement). The
   pictures are downloaded the first time they're shown and kept locally.
@@ -121,7 +149,8 @@ RelicView **does not interact with Warframe in any way**:
 - It never reads, writes or scans game files, logs, memory or network traffic.
 - It doesn't need the game installed, and it doesn't use a Warframe account or login.
 - It only downloads Digital Extremes' public drop tables, the public Prime Resurgence
-  stock and item pictures, through the community-run [warframestat.us](https://warframestat.us)
+  stock, the public live game state (fissures, cycles, bounties and so on) and item
+  pictures, through the community-run [warframestat.us](https://warframestat.us)
   services (`drops.`, `api.` and `cdn.warframestat.us`, whose pictures are served from
   the [warframe-items](https://github.com/WFCD/warframe-items) project on GitHub), and
   crafting recipes from Digital Extremes' own public game data export
