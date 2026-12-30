@@ -36,8 +36,7 @@ pub struct SupportLink {
     pub url: &'static str,
 }
 
-/// Ways to support RelicView. While this is empty, Settings doesn't show its "Support
-/// RelicView" section.
+/// Ways to support RelicView. Each is a button at the top of Settings.
 pub const SUPPORT_LINKS: &[SupportLink] = &[SupportLink {
     name: "Donate on Ko-Fi",
     url: "https://ko-fi.com/growsaydev",

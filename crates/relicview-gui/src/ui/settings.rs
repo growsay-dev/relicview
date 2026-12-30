@@ -339,11 +339,12 @@ fn show(
 ) -> SettingsAction {
     let mut action = SettingsAction::None;
     egui::ScrollArea::vertical().show(ui, |ui| {
-        theme::page_title(
-            ui,
-            "Settings",
-            Some("Saved on this computer as you change them."),
-        );
+        ui.horizontal(|ui| {
+            ui.label(theme::page_title_text(ui, "Settings"));
+            header_buttons(ui, install_kind);
+        });
+        ui.weak("Saved on this computer as you change them.");
+        ui.add_space(10.0);
 
         theme::card(ui, |ui| {
             ui.label(theme::card_title(ui, "Preferred mission types"));
@@ -438,30 +439,32 @@ fn show(
                 action = a;
             }
         });
-
-        theme::card(ui, |ui| bug_report_section(ui, install_kind));
-
-        // Hidden until there's somewhere to send support.
-        if !SUPPORT_LINKS.is_empty() {
-            theme::card(ui, support_section);
-        }
     });
     action
 }
 
-/// Where to report a bug or ask for a feature: RelicView's GitHub issues.
-fn bug_report_section(ui: &mut egui::Ui, install_kind: &InstallKind) {
-    ui.label(theme::card_title(ui, "Report a bug"));
-    ui.weak(
-        "Found something wrong, or missing? Report it on GitHub (it needs a free GitHub \
-         account). \"Report a bug\" opens a new report in your browser with your version and \
-         system already filled in; nothing is sent until you submit it there.",
-    );
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        if ui.button("Report a bug").clicked() {
-            let url = links::new_bug_report(install_kind);
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+/// Buttons at the right end of the title's row: report a bug on RelicView's GitHub issues,
+/// see the reported ones, and support RelicView ([`SUPPORT_LINKS`]).
+fn header_buttons(ui: &mut egui::Ui, install_kind: &InstallKind) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // The page's scroll bar floats over its right edge: keep the buttons clear of it.
+        ui.add_space(ui.spacing().scroll.bar_width + 4.0);
+        // Right to left: the first button added is the rightmost.
+        let accent = theme::color(ui, ColorRole::Accent);
+        let text_color = theme::color(ui, ColorRole::Text);
+        for link in SUPPORT_LINKS {
+            let text = egui::RichText::new(link.name).color(text_color);
+            if ui
+                .add(egui::Button::new(text).fill(accent))
+                .on_hover_text(format!(
+                    "RelicView is free. If it helps you, you can support its development \
+                     here.\n{}",
+                    link.url
+                ))
+                .clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(link.url));
+            }
         }
         if ui
             .button("See reported bugs")
@@ -471,26 +474,17 @@ fn bug_report_section(ui: &mut egui::Ui, install_kind: &InstallKind) {
             ui.ctx()
                 .open_url(egui::OpenUrl::new_tab(links::issues_page()));
         }
-    });
-}
-
-/// Ways to support RelicView ([`SUPPORT_LINKS`]).
-fn support_section(ui: &mut egui::Ui) {
-    ui.label(theme::card_title(ui, "Support RelicView"));
-    ui.weak("RelicView is free. If it helps you, you can support its development here.");
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let accent = theme::color(ui, ColorRole::Accent);
-        let text_color = theme::color(ui, ColorRole::Text);
-        for link in SUPPORT_LINKS {
-            let text = egui::RichText::new(link.name).color(text_color);
-            if ui
-                .add(egui::Button::new(text).fill(accent))
-                .on_hover_text(link.url)
-                .clicked()
-            {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(link.url));
-            }
+        if ui
+            .button("Report a bug")
+            .on_hover_text(
+                "Found something wrong, or missing? This opens a new GitHub report in your \
+                 browser with your version and system already filled in (it needs a free \
+                 GitHub account). Nothing is sent until you submit it there.",
+            )
+            .clicked()
+        {
+            let url = links::new_bug_report(install_kind);
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
     });
 }

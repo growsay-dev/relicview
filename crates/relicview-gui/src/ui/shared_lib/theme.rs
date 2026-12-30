@@ -618,21 +618,12 @@ pub fn card_title(ui: &egui::Ui, title: &str) -> RichText {
         .color(color(ui, ColorRole::Heading))
 }
 
-/// A page's title text: large, bold and in the heading color. See [`page_title`].
+/// A page's title text: large, bold and in the heading color.
 pub fn page_title_text(ui: &egui::Ui, title: impl Into<String>) -> RichText {
     RichText::new(title)
         .size(PAGE_TITLE_SIZE)
         .strong()
         .color(color(ui, ColorRole::Heading))
-}
-
-/// A page's title, with an optional note under it.
-pub fn page_title(ui: &mut egui::Ui, title: &str, note: Option<&str>) {
-    ui.label(page_title_text(ui, title));
-    if let Some(note) = note {
-        ui.weak(note);
-    }
-    ui.add_space(10.0);
 }
 
 /// The frame of the sidebar, tab bars and status bar.
