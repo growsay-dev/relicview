@@ -480,8 +480,17 @@ fn support_section(ui: &mut egui::Ui) {
     ui.weak("RelicView is free. If it helps you, you can support its development here.");
     ui.add_space(4.0);
     ui.horizontal(|ui| {
+        let accent = theme::color(ui, ColorRole::Accent);
+        let text_color = theme::color(ui, ColorRole::Text);
         for link in SUPPORT_LINKS {
-            ui.hyperlink_to(link.name, link.url);
+            let text = egui::RichText::new(link.name).color(text_color);
+            if ui
+                .add(egui::Button::new(text).fill(accent))
+                .on_hover_text(link.url)
+                .clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(link.url));
+            }
         }
     });
 }

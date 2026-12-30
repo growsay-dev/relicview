@@ -31,15 +31,17 @@ pub fn new_bug_report(install_kind: &InstallKind) -> String {
 
 /// A way to support RelicView, shown in Settings.
 pub struct SupportLink {
-    /// e.g. "Patreon".
+    /// The button's text, e.g. "Donate on Ko-Fi".
     pub name: &'static str,
     pub url: &'static str,
 }
 
 /// Ways to support RelicView. While this is empty, Settings doesn't show its "Support
-/// RelicView" section. Add a site here to show it, e.g.
-/// `SupportLink { name: "Ko-fi", url: "https://ko-fi.com/..." }`.
-pub const SUPPORT_LINKS: &[SupportLink] = &[];
+/// RelicView" section.
+pub const SUPPORT_LINKS: &[SupportLink] = &[SupportLink {
+    name: "Donate on Ko-Fi",
+    url: "https://ko-fi.com/growsaydev",
+}];
 
 /// Make `text` safe to put in a URL's query: every byte other than a letter, digit or
 /// `-_.~` becomes `%XX`.
