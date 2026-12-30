@@ -38,6 +38,9 @@ pub struct ResourcesPage {
     error: Option<String>,
     /// Name from another page, selected once the list has loaded.
     pending: Option<String>,
+    /// Warframe has been patched since this version of RelicView was built: show a
+    /// disclaimer.
+    pub outdated: bool,
 }
 
 impl ResourcesPage {
@@ -179,6 +182,9 @@ impl ResourcesPage {
                         ui.spinner();
                     }
                 });
+                if self.outdated {
+                    theme::outdated_note(ui);
+                }
                 if let Some(description) = detail.and_then(|d| d.description.as_ref()) {
                     ui.label(description);
                 }

@@ -54,6 +54,9 @@ pub struct WorldState {
     pub construction: Option<Construction>,
     #[serde(default)]
     pub news: Vec<NewsItem>,
+    /// When Warframe's newest known major or minor patch (not a hotfix) came out.
+    #[serde(default)]
+    pub last_patch: Option<Timestamp>,
 
     // Fissures and missions
     #[serde(default)]
@@ -129,6 +132,7 @@ impl WorldState {
             acolytes: overview::read_acolytes(&root),
             construction: overview::read_construction(&root),
             news: overview::read_news(&root),
+            last_patch: overview::read_last_patch(&root),
             fissures: missions::read_fissures(&root),
             sortie: missions::read_sortie(&root),
             archon_hunt: missions::read_archon_hunt(&root),
@@ -150,6 +154,16 @@ impl WorldState {
             daily_deals: traders::read_daily_deals(&root),
             steel_path: traders::read_steel_path(&root),
         })
+    }
+
+    /// Whether Warframe has had a major or minor patch since this version of RelicView was
+    /// built, so what's built into it may be out of date.
+    pub fn patched_since_build(&self) -> bool {
+        let built: i64 = env!("RELICVIEW_BUILT_AT")
+            .parse()
+            .expect("the build script writes whole seconds");
+        self.last_patch
+            .is_some_and(|patch| patch.as_second() > built)
     }
 
     /// The resets to show, soonest first. Ones the data has fall back to the daily or
@@ -313,6 +327,16 @@ mod tests {
                     "expiry": "2026-12-24T03:20:00Z"}],
       "events": []
     }"#;
+
+    #[test]
+    fn only_a_patch_after_the_build_counts() {
+        let mut ws = WorldState::parse("{}", Timestamp::UNIX_EPOCH).unwrap();
+        assert!(!ws.patched_since_build(), "no known patch");
+        ws.last_patch = Some(at("2026-12-09T15:55:00Z"));
+        assert!(!ws.patched_since_build(), "older than the build");
+        ws.last_patch = Some(at("2100-01-01T00:00:00Z"));
+        assert!(ws.patched_since_build());
+    }
 
     #[test]
     fn reads_every_part_and_old_caches_still_load() {

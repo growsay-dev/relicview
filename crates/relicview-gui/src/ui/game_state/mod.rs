@@ -129,8 +129,15 @@ impl GameStatePage {
         !self.loading
     }
 
+    /// Whether Warframe has been patched since this version of RelicView was built.
+    pub fn patched_since_build(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(WorldState::patched_since_build)
+    }
+
     /// Download the world state if it's time to.
-    fn refresh_if_due(&mut self, tasks: &Tasks, now: Timestamp) {
+    pub fn refresh_if_due(&mut self, tasks: &Tasks, now: Timestamp) {
         if self.loading {
             return;
         }

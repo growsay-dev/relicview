@@ -611,6 +611,16 @@ pub fn error_label(ui: &mut egui::Ui, text: impl Into<RichText>) -> egui::Respon
     ui.colored_label(ui.visuals().error_fg_color, text)
 }
 
+/// The disclaimer shown once Warframe has been patched since this version of RelicView was
+/// built.
+pub fn outdated_note(ui: &mut egui::Ui) {
+    ui.colored_label(
+        color(ui, ColorRole::Warning),
+        "Information may not be up to date, Warframe has released a patch since the wiki \
+         was last pulled",
+    );
+}
+
 /// A card's title, in the heading color.
 pub fn card_title(ui: &egui::Ui, title: &str) -> RichText {
     RichText::new(title)

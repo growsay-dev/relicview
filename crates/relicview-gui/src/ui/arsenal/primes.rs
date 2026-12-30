@@ -80,6 +80,9 @@ pub struct PrimesPage {
     pub error: Option<String>,
     /// Current Prime Resurgence: its Primes are shown in gold.
     pub resurgence: Option<Resurgence>,
+    /// Warframe has been patched since this version of RelicView was built: non-Primes
+    /// show a disclaimer.
+    pub outdated: bool,
 }
 
 impl PrimesPage {
@@ -94,6 +97,7 @@ impl PrimesPage {
             loading: false,
             error: None,
             resurgence: None,
+            outdated: false,
         }
     }
 
@@ -450,6 +454,9 @@ impl PrimesPage {
                 chance_picker::show_at_right(ui, plural(self.kind), chances);
             }
         });
+        if self.outdated && non_prime.is_some() {
+            theme::outdated_note(ui);
+        }
         if non_prime.is_some_and(|n| !n.has_drops) {
             ui.label(RichText::new(NO_DROP_DATA_NOTE).color(theme::color(ui, ColorRole::Warning)));
         }

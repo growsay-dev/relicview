@@ -213,6 +213,13 @@ impl ArsenalPage {
         }
     }
 
+    /// Whether Warframe has been patched since this version of RelicView was built.
+    pub fn set_outdated(&mut self, outdated: bool) {
+        for page in self.pages_mut() {
+            page.outdated = outdated;
+        }
+    }
+
     /// Nothing loading or waiting to be opened (used by the debug screenshot).
     pub fn is_settled(&self) -> bool {
         let pages_settled = ArsenalKind::ALL

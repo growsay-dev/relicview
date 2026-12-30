@@ -712,21 +712,21 @@ impl RelicService {
             WorldState::parse(&json, Timestamp::now())
         }
         .await;
+        let cached: Option<WorldState> = self.db.meta_json(WORLD_STATE_KEY).await?;
         match fetched {
-            Ok(state) => {
+            Ok(mut state) => {
+                // The news drops old patches, so keep the newest one seen.
+                state.last_patch = state.last_patch.max(cached.and_then(|c| c.last_patch));
                 self.db.set_meta_json(WORLD_STATE_KEY, &state).await?;
                 Ok(state)
             }
-            Err(e) => {
-                let cached: Option<WorldState> = self.db.meta_json(WORLD_STATE_KEY).await?;
-                match cached {
-                    Some(state) => {
-                        tracing::warn!("game state request failed, using cache: {e:#}");
-                        Ok(state)
-                    }
-                    None => Err(e.context("couldn't download the game state")),
+            Err(e) => match cached {
+                Some(state) => {
+                    tracing::warn!("game state request failed, using cache: {e:#}");
+                    Ok(state)
                 }
-            }
+                None => Err(e.context("couldn't download the game state")),
+            },
         }
     }
 

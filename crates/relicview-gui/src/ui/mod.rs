@@ -153,9 +153,11 @@ impl RelicViewApp {
             Some("melee") => relicview_core::ArsenalKind::Melee,
             _ => relicview_core::ArsenalKind::Warframe,
         };
-        let game_state = game_state::GameStatePage::with_tab(
+        let mut game_state = game_state::GameStatePage::with_tab(
             screenshot_page.and_then(game_state::GameStateTab::from_screenshot_page),
         );
+        // Whichever page is open: it also tells whether Warframe has been patched.
+        game_state.refresh_if_due(&tasks, jiff::Timestamp::now());
         Self {
             tasks,
             rx,
@@ -298,7 +300,12 @@ impl RelicViewApp {
                 Event::UpdateChecked { trigger, result } => {
                     self.updates.on_checked(&self.tasks, trigger, result)
                 }
-                Event::WorldState(r) => self.game_state.on_loaded(r),
+                Event::WorldState(r) => {
+                    self.game_state.on_loaded(r);
+                    let outdated = self.game_state.patched_since_build();
+                    self.arsenal.set_outdated(outdated);
+                    self.wiki.resources.outdated = outdated;
+                }
                 Event::RewardBoards(r) => {
                     if let Some(boards) = self.ok(r) {
                         self.game_state.reward_boards = boards;

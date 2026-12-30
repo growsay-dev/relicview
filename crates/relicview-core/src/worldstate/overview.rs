@@ -158,6 +158,27 @@ pub(super) fn read_news(root: &Value) -> Vec<NewsItem> {
     news
 }
 
+/// When Warframe's newest major or minor patch (45.0.0 or 45.1.0, not hotfix 45.0.5) in
+/// the news came out.
+pub(super) fn read_last_patch(root: &Value) -> Option<Timestamp> {
+    array(root, "news")
+        .iter()
+        .filter(|n| text(n, "link").is_some_and(|link| is_major_or_minor_patch(&link)))
+        .filter_map(|n| timestamp(n, "date"))
+        .max()
+}
+
+/// Whether `link` is the patch notes of a version ending in 0, e.g.
+/// "https://www.warframe.com/en/patch-notes/pc/45-1-0".
+fn is_major_or_minor_patch(link: &str) -> bool {
+    let Some((_, rest)) = link.split_once("/patch-notes/pc/") else {
+        return false;
+    };
+    let version = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let numbers: Vec<&str> = version.split('-').collect();
+    matches!(numbers.as_slice(), [_major, _minor, "0"])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +215,21 @@ mod tests {
         let acolytes = read_acolytes(&root);
         assert_eq!(acolytes[0].health.map(f64::round), Some(83.0));
         assert_eq!(read_construction(&root).unwrap().fomorian, Some(69.0));
+    }
+
+    #[test]
+    fn the_last_patch_is_major_or_minor_not_a_hotfix() {
+        let notes = "https://www.warframe.com/en/patch-notes/pc";
+        let root = json!({"news": [
+            {"link": format!("{notes}/44-1-0"), "date": "2026-10-01T15:00:00.000Z"},
+            {"link": format!("{notes}/45-0-0?utm_source=in-game"), "date": "2026-12-09T15:55:00.000Z"},
+            {"link": format!("{notes}/45-0-5"), "date": "2026-12-17T16:31:00.000Z"},
+            {"link": format!("{notes}/45-0-10"), "date": "2026-12-19T16:31:00.000Z"},
+            {"link": "https://forums.warframe.com/topic/1-0-0", "date": "2026-12-20T00:00:00.000Z"}
+        ]});
+        let tau = "2026-12-09T15:55:00Z".parse().unwrap();
+        assert_eq!(read_last_patch(&root), Some(tau));
+        assert_eq!(read_last_patch(&json!({})), None);
     }
 
     #[test]

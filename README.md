@@ -240,6 +240,10 @@ On first launch RelicView downloads the drop tables (a few seconds). Then:
 1. Open **Settings** and check the mission types you like to run.
 2. Open **Arsenal** and pick a warframe or weapon, or **Relics** and pick a relic.
 
+When Warframe has had a major or minor patch (not a hotfix) since your version of RelicView
+was built, non-Prime warframes and weapons and the resource pages say that their
+information may not be up to date.
+
 The sidebar collapses to icons with the ☰ button at its top; the icons still switch
 pages, and the choice is remembered.
 
